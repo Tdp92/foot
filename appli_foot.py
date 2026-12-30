@@ -4,9 +4,10 @@ import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.e
 from datetime import datetime, timedelta, timezone
 
 DIR = pathlib.Path(__file__).resolve().parent
-LIGUES = {("premierleague","eng"):"Premier League", ("ligue1","fr"):"Ligue 1", ("laliga","sp"):"Liga",
-          ("seriea","ita"):"Serie A", ("bundesliga","ger"):"Bundesliga"}
-CODES_FD = {"Premier League":"PL", "Ligue 1":"FL1", "Liga":"PD", "Serie A":"SA", "Bundesliga":"BL1"}
+# Ordre volontaire des championnats dans les onglets et dans l'analyse :
+# Premier League, Ligue 1, Liga, Bundesliga, Serie A.
+LIGUES = {("premierleague","eng"):"Premier League", ("ligue1","fr"):"Ligue 1",
+          ("laliga","sp"):"Liga", ("bundesliga","ger"):"Bundesliga", ("seriea","ita"):"Serie A"}
 
 def lire(nom, defaut=""):
     f = DIR / nom
@@ -32,6 +33,14 @@ def liste(d, k):
 def norm(s):
     return "".join(ch for ch in str(s).lower() if ch.isalnum())
 
+LOGOS = {}  # nom du club ou du championnat -> adresse du logo fournie par PitchAPI
+
+def logo(nom, taille=22):
+    initiales = html.escape("".join(mot[0] for mot in nom.split()[:2]).upper())
+    url = LOGOS.get(nom)
+    img = (f"<img src='{html.escape(url)}' alt='' loading=lazy onload=\"this.parentNode.classList.add('ok')\" onerror='this.remove()'>") if url else ""
+    return f"<span class=logo style='--t:{taille}px'>{initiales}{img}</span>"
+
 def trouver_ligues():
     res = {}
     for l in liste(api("/leagues"), "leagues"):
@@ -41,60 +50,9 @@ def trouver_ligues():
             p2 = {"sp":("sp","es"), "ger":("ger","de","deu")}.get(p, (p,))
             if norm(l.get("name")) == n and norm(pays).startswith(p2):
                 res[nom] = l["id"]
+                LOGOS[nom] = l.get("image_url")
     if len(res) < 5: print("Attention, championnats trouvés :", list(res))
     return res
-
-def football_data(chemin):
-    """Source facultative football-data.org : classement officiel si un token est fourni."""
-    token = os.environ.get("FOOTBALL_DATA_TOKEN") or lire("football_data_key.txt").strip()
-    if not token:
-        return None
-    req = urllib.request.Request("https://api.football-data.org/v4" + chemin,
-          headers={"X-Auth-Token": token, "User-Agent": "analyse-sport/1.0"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.load(r)
-
-def classement_officiel(nom):
-    try:
-        data = football_data(f"/competitions/{CODES_FD[nom]}/standings")
-        table = data["standings"][0]["table"]
-        return {norm(x["team"]["name"]): x["position"] for x in table}
-    except Exception as e:
-        if os.environ.get("FOOTBALL_DATA_TOKEN") or lire("football_data_key.txt").strip():
-            print("Classement football-data indisponible pour", nom, repr(e))
-        return {}
-
-def classement_calcule(matchs):
-    """Classement courant reconstitué avec les résultats terminés de PitchAPI."""
-    tab = {}
-    for m in matchs:
-        if m.get("status") != "finished" or m.get("score_home") is None:
-            continue
-        h, a = m.get("home_team", {}).get("name"), m.get("away_team", {}).get("name")
-        if not h or not a: continue
-        for n in (h, a):
-            tab.setdefault(n, {"pts":0,"j":0,"v":0,"n":0,"d":0,"bp":0,"bc":0})
-        x, y = int(m["score_home"]), int(m["score_away"])
-        H, A = tab[h], tab[a]
-        H["j"]+=1; A["j"]+=1; H["bp"]+=x; H["bc"]+=y; A["bp"]+=y; A["bc"]+=x
-        if x>y: H["pts"]+=3; H["v"]+=1; A["d"]+=1
-        elif x<y: A["pts"]+=3; A["v"]+=1; H["d"]+=1
-        else: H["pts"]+=1; A["pts"]+=1; H["n"]+=1; A["n"]+=1
-    ordre=sorted(tab, key=lambda n:(-tab[n]["pts"], -(tab[n]["bp"]-tab[n]["bc"]), -tab[n]["bp"], n))
-    return {norm(n):i+1 for i,n in enumerate(ordre)}, tab, ordre
-
-def adversaire_recent(hist, nom, rangs):
-    """Affiche les cinq derniers scores, avec adversaire, lieu et rang adverse."""
-    items=[]
-    for match, cote in hist[-5:]:
-        adv=match.get("adversaire", "Adversaire inconnu")
-        rang=rangs.get(norm(adv))
-        score=match["buts"]
-        pour, contre=score[cote], score[1-cote]
-        resultat="V" if pour>contre else "N" if pour==contre else "D"
-        lieu="Domicile" if cote==0 else "Extérieur"
-        items.append(f"<div class='recent-ligne'><i class='{resultat}'>{resultat}</i><span><b>{html.escape(adv)}</b><small>{lieu} · {('n° '+str(rang)) if rang else 'rang indisponible'}</small></span><strong>{pour}-{contre}</strong></div>")
-    return "".join(items) or "<small>Pas assez de résultats récents.</small>"
 
 def stats(mid, cache):
     if mid in cache: return cache[mid]
@@ -115,7 +73,7 @@ def stats(mid, cache):
     try: parcourir(api(f"/matches/{mid}/stats"))
     except urllib.error.HTTPError as e:
         if e.code != 404: raise
-    cache[mid] = out
+    if out: cache[mid] = out
     return out
 
 def danger(m, i):
@@ -144,20 +102,85 @@ def profil(hist):
             "att":moy(danger), "def":moy(lambda m,i: danger(m,1-i)),
             "poss":moy(lambda m,i: m["s"].get("poss",[50,50])[i]), "forme":pts}
 
-def estimer(a, b, adj_a=0, adj_b=0):
-    """Poisson simple enrichi : forme récente, attaque/défense et avantage domicile."""
-    # Un peu plus de poids au niveau offensif observé, sans sur-réagir à la possession.
-    xa = max(.25, (a["att"]*.58 + b["def"]*.42) * 1.13 * (1+(a["poss"]-50)*.002) * (1+adj_a/100))
-    xb = max(.20, (b["att"]*.58 + a["def"]*.42) * .94 * (1+(b["poss"]-50)*.002) * (1+adj_b/100))
+def forces(joues, h, a):
+    """Buts attendus selon la force des adversaires, la récence et le lieu."""
+    poids = [.5**((len(joues)-1-k)/100) for k in range(len(joues))]  # les matchs récents pèsent plus
+    obs = [(danger(m,0), danger(m,1)) for m in joues]
+    mu = [sum(w*o[i] for w,o in zip(poids,obs))/sum(poids) for i in (0,1)]
+    moy = sum(mu)/2
+    equipes = {m[c] for m in joues for c in ("home","away")}
+    att, deff = dict.fromkeys(equipes,1.0), dict.fromkeys(equipes,1.0)
+    def ratio(t, lieux, pour, k):
+        haut = bas = k*moy
+        for w,o,m in zip(poids,obs,joues):
+            for i in lieux:
+                if m[("home","away")[i]] != t: continue
+                adv = m[("away","home")[i]]
+                j = i if pour else 1-i
+                haut += w*o[j]
+                bas += w*mu[j]*(att[t]*deff[adv] if pour else att[adv]*deff[t])
+        return haut/bas
+    for _ in range(12):
+        att = {t: att[t]*ratio(t,(0,1),True,3) for t in equipes}
+        deff = {t: deff[t]*ratio(t,(0,1),False,3) for t in equipes}
+    # correction propre au lieu : h à domicile, a à l'extérieur
+    return (mu[0]*att[h]*deff[a]*ratio(h,(0,),True,4)*ratio(a,(1,),False,4),
+            mu[1]*att[a]*deff[h]*ratio(a,(1,),True,4)*ratio(h,(0,),False,4))
+
+def bilan(matchs):
+    n = max(1, len(matchs))
+    res = ["V" if m["buts"][i]>m["buts"][1-i] else "N" if m["buts"][i]==m["buts"][1-i] else "D" for m,i in matchs]
+    return {"n":len(matchs), "V":res.count("V"), "N":res.count("N"), "D":res.count("D"),
+            "bp":sum(m["buts"][i] for m,i in matchs)/n, "bc":sum(m["buts"][1-i] for m,i in matchs)/n,
+            "ppm":(3*res.count("V")+res.count("N"))/n, "serie":res[-5:]}
+
+def contexte(hist, rangs, h, a, quand):
+    """Infos en plus de la forme : saison, domicile/extérieur, repos, face-à-face."""
+    ha, hb = hist[h], hist[a]
+    def repos(x):
+        try: return (datetime.fromisoformat(quand[:10]) - datetime.fromisoformat(x[-1][0]["date"][:10])).days
+        except ValueError: return 7
+    duels = [m["buts"][i]-m["buts"][1-i] for m,i in ha if a in (m["home"], m["away"])]
+    joues = sorted((m for l in hist.values() for m,i in l if i==0), key=lambda m: m["date"])
+    return {"modele": forces(joues, h, a),
+            "bilan": (bilan([x for x in ha if x[1]==0]), bilan([x for x in hb if x[1]==1])),
+            "repos": (repos(ha), repos(hb)), "rang": (rangs.get(h), rangs.get(a)),
+            "duel": sum(duels)/len(duels) if duels else 0}
+
+def classer(hist):
+    def cle(n):
+        d = [m["buts"][i]-m["buts"][1-i] for m,i in hist[n]]
+        return (sum(3 if x>0 else 1 if x==0 else 0 for x in d), sum(d))
+    return {n:r for r,n in enumerate(sorted(hist, key=cle, reverse=True), 1)}
+
+def score_probable(xa, xb):
+    """Score cohérent avec le total de buts attendu, pas seulement la case la plus fréquente."""
+    total, ecart = int(xa+xb+.5), xa-xb
+    if abs(ecart) < .25:
+        k = int(total/2+.5)
+        return k, k
+    fort = int((total+abs(ecart))/2+.5)
+    faible = max(0, total-fort)
+    fort = max(fort, faible+1)
+    return (fort, faible) if ecart > 0 else (faible, fort)
+
+def estimer(a, b, c, adj_a=0, adj_b=0):
+    base = ((a["att"]+b["def"])/2*1.10*(1+(a["poss"]-50)*.003),
+            (b["att"]+a["def"])/2*.90*(1+(b["poss"]-50)*.003))
+    x = []
+    for i,adj in enumerate((adj_a, adj_b)):
+        v = .80*c["modele"][i] + .20*base[i]
+        v *= (1+adj/100) * (.95 if c["repos"][i] < 4 else 1)
+        v *= 1 + max(-.06, min(.06, c["duel"]*.03*(1 if i==0 else -1)))
+        x.append(max(.2, v))
+    xa, xb = x
     pois = lambda l,k: math.exp(-l)*l**k/math.factorial(k)
-    g = {(i,j): pois(xa,i)*pois(xb,j) for i in range(9) for j in range(9)}
-    # Correction légère des scores bas (nul 0-0 et 1-1) pour éviter de les gonfler.
-    g[(0,0)] *= .92
-    g[(1,1)] *= 1.06
+    g = {(i,j): pois(xa,i)*pois(xb,j) for i in range(10) for j in range(10)}
     t = sum(g.values())
-    p = [sum(v for (i,j),v in g.items() if c(i,j))/t for c in (lambda i,j:i>j, lambda i,j:i==j, lambda i,j:i<j)]
-    scores=sorted(g.items(), key=lambda z:z[1], reverse=True)
-    return p, scores[0][0], [(sc, val/t) for sc,val in scores[:3]], (xa,xb)
+    proba = lambda f: sum(v for (i,j),v in g.items() if f(i,j))/t
+    p = [proba(lambda i,j:i>j), proba(lambda i,j:i==j), proba(lambda i,j:i<j)]
+    buts = {"xa":xa, "xb":xb, "plus":proba(lambda i,j:i+j>2), "deux":proba(lambda i,j:i>0 and j>0)}
+    return p, score_probable(xa, xb), buts
 
 def ajustements():
     res = {}
@@ -185,7 +208,7 @@ article{background:var(--carte);border-radius:12px;padding:14px;margin-bottom:10
 time,.pied{color:var(--doux);font-size:13px}
 .eq{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
 .eq b{font:700 23px "Barlow Condensed",sans-serif}.eq strong{font:700 30px "Barlow Condensed",sans-serif;min-width:24px;text-align:right}
-.f{display:flex;gap:3px;margin-top:2px}.f i{width:16px;height:16px;border-radius:3px;font:700 10px/16px Barlow,sans-serif;text-align:center;color:#fff;font-style:normal}
+.f{display:flex;gap:3px;margin-top:2px}.f i{width:24px;height:24px;border-radius:5px;font:700 13px/24px Barlow,sans-serif;text-align:center;color:#fff;font-style:normal}
 .V{background:#14804a}.N{background:#7b877f}.D{background:#c0392f}
 .barre{display:flex;gap:2px;height:8px;margin:12px 0 5px}.barre span{border-radius:2px}
 .pc{display:flex;justify-content:space-between;font-weight:600}.pied{margin-top:6px}.vide{text-align:center;color:var(--doux);padding:30px}
@@ -199,11 +222,49 @@ summary{padding:10px 0 4px;font-weight:600;cursor:pointer}
 .duel u s{background:var(--a)}.duel u.r{justify-content:flex-end}.duel u.r s{background:var(--b)}
 .rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}
 .rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
+.historique-equipe{grid-column:1/-1;margin-top:3px}
+.historique-equipe summary{font-size:13px;color:var(--a);padding:5px 0}
+.liste-derniers{display:grid;gap:5px;padding:4px 0 2px}
+.dernier-match{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;font-size:13px}
+.dernier-match i{width:19px;height:19px;border-radius:4px;color:#fff;text-align:center;font:700 11px/19px Barlow,sans-serif;font-style:normal}
+.dernier-match span{color:var(--doux)}
+.dernier-match b{font-variant-numeric:tabular-nums}
 .synthese h2{font:700 25px "Barlow Condensed",sans-serif;margin:8px 0}
 .synthese h3{font:700 20px "Barlow Condensed",sans-serif;margin:4px 0 12px}
 .synthese .rang{padding:9px 0;border-bottom:1px solid #8883}
 .synthese .rang:last-child{border:0}.tag{font-size:12px;color:var(--doux)}
-.recent{margin-top:9px;padding-top:5px;border-top:1px solid #8883}.recent-ligne{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid #8882;font-size:13px}.recent-ligne i{font-style:normal;text-align:center;border-radius:4px;color:#fff;font-size:11px;padding:3px}.recent-ligne small{display:block;color:var(--doux);font-size:11px}.recent-ligne strong{font:700 17px "Barlow Condensed",sans-serif}.score-alt{font-size:12px;color:var(--doux);margin-top:5px}.classement-mini{font-size:12px;color:var(--doux)}
+.coup{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #8883}.coup:last-child{border:0}
+.coup em{flex:none;min-width:58px;text-align:center;border-radius:8px;padding:6px;background:var(--a);color:#fff;font:700 20px "Barlow Condensed",sans-serif}
+.coup b{display:block}.coup small{color:var(--doux)}
+.bloc-forme{margin-top:12px;display:grid;gap:4px}.bloc-forme h4{margin:0;font:700 17px "Barlow Condensed",sans-serif}
+.dernier-match.Vl{background:#14804a22;border-radius:5px}.dernier-match span b{color:var(--texte)}
+/* nouveau design */
+:root{--fond:#f1f2fb;--carte:#fff;--texte:#14163a;--doux:#62668a;--a:#00a86b;--n:#c3c5d9;--b:#5b4df5}
+@media(prefers-color-scheme:dark){:root{--fond:#0d0e1f;--carte:#181a33;--texte:#f2f3ff;--doux:#a0a4c8;--a:#22d392;--n:#474a6b;--b:#8d82ff}}
+header{background:linear-gradient(120deg,#2a1b8f,#6d28d9 55%,#db2777)}
+button{border-radius:20px}button.on{background:linear-gradient(120deg,#5b4df5,#db2777);color:#fff}
+article{border-radius:18px;box-shadow:0 4px 16px #14163a1c}
+.haut{--v:#e11d62}.moyen{--v:#c96a00}.fort{--v:#078a55}
+.verdict{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--v);color:#fff;border-radius:12px;padding:10px 12px;margin:8px 0 12px}
+.verdict b{font:700 21px "Barlow Condensed",sans-serif;min-width:0}.verdict span{text-align:right;font-size:11px;flex:none}
+.verdict strong{display:block;font:700 30px/1 "Barlow Condensed",sans-serif}
+.face{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;gap:6px}
+.face .eq{min-width:0;border:2px solid transparent;border-radius:14px;padding:8px 2px;margin:0}
+.face .f{gap:2px}.face .f i{width:19px;height:19px;font:700 11px/19px Barlow,sans-serif}
+.face .eq b{font-size:17px;hyphens:auto;overflow-wrap:anywhere;line-height:1.1}
+.face .eq.favori{border-color:var(--v);background:color-mix(in srgb,var(--v) 14%,transparent)}
+.face>strong{white-space:nowrap;align-self:center;background:var(--texte);color:var(--carte);border-radius:12px;padding:4px 11px;font-size:32px}
+.coup em{background:var(--v,#5b4df5);white-space:nowrap}
+.logo{display:inline-grid;place-items:center;position:relative;width:var(--t);height:var(--t);flex:none;vertical-align:middle;border-radius:50%;background:#fff;color:#2a1b8f;font:700 calc(var(--t)*.38)/1 Barlow,sans-serif;overflow:hidden}
+.logo.ok{font-size:0!important}.logo img{position:absolute;inset:10%;width:80%;height:80%;object-fit:contain}
+.ligue{display:flex;align-items:center;gap:12px;margin:4px 0 10px;padding:14px;border-radius:18px;color:#fff;background:linear-gradient(120deg,#2a1b8f,#6d28d9 55%,#db2777);font:700 28px "Barlow Condensed",sans-serif}
+.coup>div{flex:1;min-width:0}.duo{display:flex;flex:none;gap:3px}
+.face .rond span{background:#fff}
+header{position:relative;overflow:hidden}header::after{content:"⚽";position:absolute;right:-10px;top:-14px;font-size:110px;opacity:.22}
+.lieux{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.lieux>div{background:#8881;border-radius:12px;padding:9px;min-width:0}
+.lieux small,.lieux span{display:block;font-size:12px;color:var(--doux)}.lieux strong{display:block;font:700 20px "Barlow Condensed",sans-serif}
+.lieux .f{gap:2px}.lieux .f i{width:19px;height:19px;font:700 11px/19px Barlow,sans-serif}
+.alerte{margin-top:8px;border-radius:10px;padding:8px 10px;background:#c96a0026;font-weight:600;font-size:13px}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -220,13 +281,42 @@ def graphe(nom, prof):
                      for k,(c,d) in enumerate(prof["serie"]))
     return f"<p>{html.escape(nom)}</p><svg viewBox='0 0 276 62' width=100%>{barres}</svg>"
 
-def carte(d, dom, ext, pa, pb, p, score, buts_alt, hist_a, hist_b, rangs, buts_attendus):
+def forme_detail(nom, hist, rangs):
+    lignes = ""
+    for m,i in reversed(hist[-5:]):
+        pour, contre = m["buts"][i], m["buts"][1-i]
+        res = "V" if pour>contre else "N" if pour==contre else "D"
+        adv = m["away"] if i==0 else m["home"]
+        rang = f" ({rangs[adv]}e)" if adv in rangs else ""
+        mot = {"V":"Bat","N":"Nul contre","D":"Perd contre"}[res]
+        lignes += (f"<div class='dernier-match {res}l'><i class={res}>{res}</i>"
+                   f"<span>{mot} {logo(adv,18)} <b>{html.escape(adv)}</b>{rang} {'dom.' if i==0 else 'ext.'}</span><b>{pour}–{contre}</b></div>")
+    return f"<div class=bloc-forme><h4>{logo(nom,24)} {html.escape(nom)}</h4>{lignes}</div>"
+
+def niveau_confiance(v):
+    return ("fort","forte") if v>=.60 else ("moyen","moyenne") if v>=.45 else ("haut","faible")
+
+def bloc_lieux(dom, ext, bilans):
+    cases = ""
+    for nom, titre, b in ((dom,"à domicile",bilans[0]), (ext,"à l'extérieur",bilans[1])):
+        pastilles = "".join(f"<i class={x}>{x}</i>" for x in b["serie"])
+        cases += (f"<div><small>{html.escape(nom)} {titre}</small><strong>{b['ppm']:.1f} pts/match</strong>"
+                  f"<span>{b['V']}V {b['N']}N {b['D']}D</span><span>{b['bp']:.1f} marqués · {b['bc']:.1f} encaissés</span>"
+                  f"<div class=f>{pastilles}</div></div>")
+    return f"<div class=lieux>{cases}</div>"
+
+def fragile(p, c):
+    """Favori qui prend peu de points dans la configuration du match."""
+    k = 0 if p[0] >= p[2] else 1
+    return c["bilan"][k]["n"] >= 3 and c["bilan"][k]["ppm"] < 1.2
+
+def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     e = html.escape
-    def equipe(nom, prof):
+    def equipe(nom, prof, rang, fav):
         mot, coul = niveau(prof["indice"])
-        f = "".join(f"<i class={c}>{c}</i>" for c in prof["forme"])
-        return (f"<div class=eq><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{prof['indice']}</span></div>"
-                f"<b>{e(nom)}</b><small style='color:{coul}'>{mot}</small><div class=f>{f}</div></div>")
+        f = "".join(f"<i class={x}>{x}</i>" for x in prof["forme"])
+        return (f"<div class='eq{fav}'><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{logo(nom,40)}</span></div>"
+                f"<b>{e(nom)}</b><small style='color:{coul}'>{rang}e · {mot} {prof['indice']}</small><div class=f>{f}</div></div>")
     duels = ""
     for titre, cle in (("Buts marqués","bp"),("Buts encaissés","bc"),("Grosses occasions","occ"),("Tirs","tirs"),("Tirs cadrés","cadres"),("Possession %","poss")):
         x, y = pa[cle], pb[cle]
@@ -234,117 +324,127 @@ def carte(d, dom, ext, pa, pb, p, score, buts_alt, hist_a, hist_b, rangs, buts_a
         haut = max(x, y) or 1
         duels += (f"<div class=duel><b>{x:.1f}</b><u><s style='width:{x/haut:.0%}'></s></u><span>{titre}</span>"
                   f"<u class=r><s style='width:{y/haut:.0%}'></s></u><b>{y:.1f}</b></div>")
-    barre = "".join(f"<span style='width:{v:.1%};background:var(--{c})'></span>" for v,c in zip(p,("a","n","b")))
-    return (f"<article><time>{d:%d/%m à %H:%M}</time><div class=face>{equipe(dom,pa)}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb)}</div>"
+    k = 0 if p[0] >= p[2] else 2
+    indecis = p[k] < .40 and abs(buts["xa"]-buts["xb"]) < .25
+    classe, mot_conf = niveau_confiance(p[k])
+    gagnant = "Match indécis" if indecis else f"★ {e(dom if k==0 else ext)} favori"
+    h, g = score
+    if not indecis:  # le score affiché doit suivre le favori
+        if k == 0 and h <= g: h, g = max(g,1)+(g==0), max(g,1)-(g>0)
+        if k == 2 and g <= h: g, h = max(h,1)+(h==0), max(h,1)-(h>0)
+    score = (h, g)
+    fav = ["", ""]
+    if not indecis: fav[k//2] = " favori"
+    barre = "".join(f"<span style='width:{v:.1%};background:var(--{k})'></span>" for v,k in zip(p,("a","n","b")))
+    return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>confiance {mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
+            f"{bloc_lieux(dom,ext,c['bilan'])}"
+            f"{'<div class=alerte>⚠ Favori faible dans cette configuration (domicile/extérieur) : prudence</div>' if fragile(p,c) and not indecis else ''}"
             f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
-            f"<div class=score-alt>Autres scores crédibles : {buts_alt[0][0][0]}-{buts_alt[0][0][1]} ({buts_alt[0][1]:.0%}) · {buts_alt[1][0][0]}-{buts_alt[1][0][1]} ({buts_alt[1][1]:.0%}) · Buts attendus : {buts_attendus[0]:.1f} – {buts_attendus[1]:.1f}</div>"
-            f"<details open><summary>5 derniers résultats de chaque équipe</summary><b>{e(dom)}</b><div class=recent>{adversaire_recent(hist_a,dom,rangs)}</div><b>{e(ext)}</b><div class=recent>{adversaire_recent(hist_b,ext,rangs)}</div></details>"
-            f"<details><summary>Statistiques comparées (5 derniers matchs)</summary>{duels}</details>"
+            f"<div class=pied>Buts attendus {buts['xa']:.1f} – {buts['xb']:.1f} · +2,5 buts {buts['plus']:.0%} · les deux marquent {buts['deux']:.0%}</div>"
+            f"{forme_detail(dom,ha,rangs)}{forme_detail(ext,hb,rangs)}"
+            f"<details><summary>Stats par match (5 derniers)</summary>{duels}</details>"
             f"<details><summary>Graphiques : danger créé (vert) et subi (rouge)</summary>{graphe(dom,pa)}{graphe(ext,pb)}</details></article>")
 
-def classement(hist, table=None, ordre=None, source_classement=""):
-    table = table or {}
-    ordre = ordre or []
-    lignes_table = ""
-    for pos,n in enumerate(ordre,1):
-        t=table[n]
-        lignes_table += f"<div class=rang><b>{pos}. {html.escape(n)}</b><em>{t['pts']} pts</em><small>{t['j']} matchs · {t['v']}V {t['n']}N {t['d']}D · diff. {t['bp']-t['bc']:+d}</small></div>"
+def classement(hist):
     lignes = ""
     equipes = sorted(((n, profil(h)) for n,h in hist.items() if len(h)>=4), key=lambda x: -x[1]["indice"])
     for rang,(n,p) in enumerate(equipes, 1):
         occ = "–" if p["occ"] is None else f"{p['occ']:.1f}"
-        lignes += (f"<div class=rang><b>{rang}. {html.escape(n)}</b><em>{p['indice']}</em>"
+        cinq = hist[n][-5:]
+        derniers = ""
+        for match, cote in reversed(cinq):
+            buts_equipe = match["buts"][cote]
+            buts_adv = match["buts"][1-cote]
+            adversaire = match["away"] if cote == 0 else match["home"]
+            resultat = "V" if buts_equipe > buts_adv else "N" if buts_equipe == buts_adv else "D"
+            classe = "V" if resultat == "V" else "N" if resultat == "N" else "D"
+            lieu = "dom." if cote == 0 else "ext."
+            derniers += (f"<div class='dernier-match'><i class='{classe}'>{resultat}</i>"
+                         f"<span>{lieu} vs {html.escape(adversaire)}</span>"
+                         f"<b>{buts_equipe}–{buts_adv}</b></div>")
+        detail = (f"<details class='historique-equipe'><summary>Voir les 5 derniers matchs</summary>"
+                  f"<div class='liste-derniers'>{derniers}</div></details>")
+        lignes += (f"<div class='rang'><b>{rang}. {logo(n,22)} {html.escape(n)}</b><em>{p['indice']}</em>"
                    f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
-                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small></div>")
-    return (f"<article><details open><summary>Classement actuel · {html.escape(source_classement)}</summary>{lignes_table}</details><details><summary>Classement de forme</summary>{lignes}</details></article>") if lignes or lignes_table else ""
+                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small>{detail}</div>")
+    return f"<article><details open><summary>Classement des clubs en forme</summary>{lignes}</details></article>" if lignes else ""
 
 def bloc_synthese(titre, elements, vide):
-    s = f"<article class='synthese'><h3>{titre}</h3>"
-    if not elements:
-        s += f"<p class=vide>{vide}</p>"
-    else:
-        for i,x in enumerate(elements[:5],1):
-            s += (f"<div class=rang><b>{i}. {html.escape(x['match'])}</b><em>{html.escape(x['score'])}</em>"
-                  f"<small>{html.escape(x['raison'])}</small></div>")
-    return s + "</article>"
+    s = f"<article class=synthese><h3>{titre}</h3>"
+    for x in elements[:5]:
+        s += (f"<div class='coup {niveau_confiance(x['v'])[0] if 'v' in x else ''}'><em>{html.escape(x['score'])}</em><div><b>{html.escape(x.get('pari') or x['match'])}</b>"
+              f"<small>{html.escape(x['match'] if x.get('pari') else x['raison'])}</small></div><span class=duo>{''.join(logo(c,28) for c in x.get('clubs',()))}</span></div>")
+    return s + ("" if elements else f"<p class=vide>{vide}</p>") + "</article>"
 
-def page_synthese(fav_foot, surprise_foot, fav_tennis, surprise_tennis):
-    return ("<section id='s0'><article class=synthese><h2>Vue globale</h2>"
-            "<p class=tag>Les sélections les plus intéressantes selon les statistiques récentes de tes modèles. "
-            "Les scores sont des indices de confiance, pas des probabilités garanties.</p></article>"
-            + bloc_synthese("⚽ Favoris football", fav_foot, "Aucun favori ne dépasse le seuil retenu.")
-            + bloc_synthese("⚡ Surprises football", surprise_foot, "Aucune surprise ne remplit les critères.")
-            + bloc_synthese("🎾 Favoris tennis", fav_tennis, "Aucun favori suffisamment net.")
-            + bloc_synthese("🔥 Surprises tennis", surprise_tennis, "Aucune surprise suffisamment intéressante.")
-            + "</section>")
+def page_synthese(victoires, buts, risques, fav_tennis, surprise_tennis):
+    return ("<section id=s0>"
+            + bloc_synthese("🎯 Vainqueurs les plus probables", victoires, "Aucun favori assez net.")
+            + bloc_synthese("⚽ Paris sur les buts", buts, "Rien d'assez net.")
+            + bloc_synthese("⚡ Coups risqués : outsider ou nul", risques, "Aucun outsider intéressant.")
+            + bloc_synthese("🎾 Favoris tennis", fav_tennis, "Aucun favori assez net.")
+            + bloc_synthese("🔥 Surprises tennis", surprise_tennis, "Aucune surprise intéressante.")
+            + "<p class=tag>Estimations statistiques sur 10 jours, sans les cotes. Aucun pari n'est sûr.</p></section>")
+
+def trouver_ligues_ordonnees():
+    ids = trouver_ligues()
+    return [(nom, ids[nom]) for nom in LIGUES.values() if nom in ids]
 
 def actualiser():
     cache = json.loads(lire("cache.json", "{}"))
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
-    corps, onglets, bons, total = "", "", 0, 0
-    favoris_foot, surprises_foot = [], []
-    ligues_trouvees = trouver_ligues()
-    for ligue_index, nom in enumerate(LIGUES.values(), 1):
-        lid = ligues_trouvees.get(nom)
-        if not lid:
-            print("Championnat non trouvé :", nom)
-            onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{nom}</button>"
-            corps += f"<section id=s{ligue_index}><p class=vide>Championnat indisponible dans PitchAPI.</p></section>"
-            continue
+    corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
+    victoires, paris_buts, risques = [], [], []
+    for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
-        rangs_officiels = classement_officiel(nom)
-        rangs_calc, table, ordre = classement_calcule(matchs)
-        rangs = rangs_officiels or rangs_calc
-        source_rang = "Football-data.org" if rangs_officiels else "reconstitué depuis les résultats PitchAPI"
         hist, lignes = {}, ""
         for m in sorted(matchs, key=lambda m: m.get("time_utc") or m.get("date") or ""):
             quand = m.get("time_utc") or m.get("date") or ""
             h, a = m["home_team"], m["away_team"]
-            hn, an = h["name"], a["name"]
-            pret = len(hist.get(hn, [])) >= 4 and len(hist.get(an, [])) >= 4
+            for t in (h, a):
+                if t.get("image_url"): LOGOS[t["name"]] = t["image_url"]
+            ligue = m.get("league") or {}
+            if not LOGOS.get(nom): LOGOS[nom] = ligue.get("image_url")
+            pret = len(hist.get(h["name"], [])) >= 4 and len(hist.get(a["name"], [])) >= 4
             joue = m.get("status") == "finished" and m.get("score_home") is not None
             if pret:
-                pa, pb = profil(hist[hn]), profil(hist[an])
+                pa, pb = profil(hist[h["name"]]), profil(hist[a["name"]])
+                rangs = classer(hist)
+                c = contexte(hist, rangs, h["name"], a["name"], quand)
             if joue:
-                buts = [int(m["score_home"]), int(m["score_away"])]
+                buts = [m["score_home"], m["score_away"]]
                 if pret:
-                    ptest, _, _, _ = estimer(pa, pb)
+                    p, _, b = estimer(pa, pb, c)
+                    bons_buts += (b["plus"] >= .5) == (sum(buts) > 2)
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
-                    bons += ptest.index(max(ptest)) == reel
+                    bons += p.index(max(p)) == reel
                     total += 1
-                sm = stats(m["id"], cache)
-                x = {"buts": buts, "s": sm, "adversaire": an}
-                y = {"buts": buts, "s": sm, "adversaire": hn}
-                hist.setdefault(hn, []).append((x,0))
-                hist.setdefault(an, []).append((y,1))
+                x = {"buts": buts, "s": stats(m["id"], cache), "date": quand,
+                     "home": h["name"], "away": a["name"]}
+                hist.setdefault(h["name"], []).append((x,0))
+                hist.setdefault(a["name"], []).append((x,1))
             elif pret and quand:
-                try:
-                    d = datetime.fromisoformat(quand.replace("Z","+00:00"))
-                    if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
-                except ValueError:
-                    continue
+                d = datetime.fromisoformat(quand.replace("Z","+00:00"))
+                if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
                 if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
-                    p, score, scores, buts_attendus = estimer(pa, pb, adj.get(norm(hn),0), adj.get(norm(an),0))
-                    lignes += carte(d.astimezone(), hn, an, pa, pb, p, score, scores[1:3], hist[hn], hist[an], rangs, buts_attendus)
-                    match_label = f"{hn} – {an} ({nom})"
-                    # Favori plus ouvert : dès 58 %, mais trié ensuite par probabilité.
-                    if max(p[0],p[2]) >= 0.58:
-                        idx = 0 if p[0] > p[2] else 2
-                        equipe_fav = hn if idx == 0 else an
-                        favoris_foot.append({"match":match_label,"score":f"{p[idx]:.0%}","raison":f"{equipe_fav} ressort en tête du modèle ; forme récente et dynamique prises en compte."})
-                    # On accepte davantage de surprises : outsider à partir de 18 %, si forme au moins comparable.
-                    if p[0] > p[2]:
-                        proba_out, outsider, favori, nom_out = p[2], pb, pa, an
-                    else:
-                        proba_out, outsider, favori, nom_out = p[0], pa, pb, hn
-                    ecart = outsider["indice"] - favori["indice"]
-                    if 0.18 <= proba_out <= 0.46 and ecart >= 3:
-                        score_surprise = min(90, int(proba_out*100 + max(0,ecart)*1.3))
-                        surprises_foot.append({"match":match_label,"score":f"{score_surprise}/100","raison":f"{nom_out} est outsider, mais sa forme récente est meilleure de {ecart:.0f} points."})
+                    nh, na = h["name"], a["name"]
+                    p, s, b = estimer(pa, pb, c, adj.get(norm(nh),0), adj.get(norm(na),0))
+                    local = d.astimezone()
+                    lignes += carte(local, nh, na, pa, pb, p, s, b, c, hist[nh], hist[na], rangs)
+                    label = f"{nh} – {na} · {nom} · {local:%d/%m}"
+                    def coup(liste_, pari, v):
+                        liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
+                    k = 0 if p[0] > p[2] else 2
+                    if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
+                    choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
+                                 ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
+                    if choix[1] >= .60: coup(paris_buts, *choix)
+                    nom_out, outsider, favori = (na, pb, pa) if k==0 else (nh, pa, pb)
+                    if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
+                        coup(risques, f"{nom_out} gagne ou nul", 1-p[k])
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
-        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{nom}</button>"
-        corps += f"<section id=s{ligue_index}>" + classement(hist, table, ordre, source_rang) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
+        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{logo(nom,20)} {nom}</button>"
+        corps += f"<section id=s{ligue_index}><h2 class=ligue>{logo(nom,52)} {nom}</h2>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
 
     tennis_sections = tennis.sections()
     fav_tennis = getattr(tennis, "FAVORIS", [])
@@ -353,12 +453,12 @@ def actualiser():
         onglets += f"<button onclick='voir({i})' id=o{i}>{titre}</button>"
         corps += f"<section id=s{i}>{contenu}</section>"
 
-    favoris_foot.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
-    surprises_foot.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    for l in (victoires, paris_buts, risques):
+        l.sort(key=lambda x: x["v"], reverse=True)
     fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
     surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
-    synthese = page_synthese(favoris_foot, surprises_foot, fav_tennis, surprise_tennis)
-    fiab = f"Test rétrospectif : résultat exact 1N2 correct dans {bons/total:.0%} des cas ({total} matchs comparés)" if total else ""
+    synthese = page_synthese(victoires, paris_buts, risques, fav_tennis, surprise_tennis)
+    fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps  · plus/moins de 2,5 buts : {bons_buts/total:.0%} ({total} matchs testés)" if total else ""
     page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
             f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese}{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
