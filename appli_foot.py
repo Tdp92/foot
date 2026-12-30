@@ -201,6 +201,23 @@ summary{padding:10px 0 4px;font-weight:600;cursor:pointer}
 .coup b{display:block}.coup small{color:var(--doux)}
 .bloc-forme{margin-top:12px;display:grid;gap:4px}.bloc-forme h4{margin:0;font:700 17px "Barlow Condensed",sans-serif}
 .dernier-match.Vl{background:#14804a22;border-radius:5px}.dernier-match span b{color:var(--texte)}
+/* nouveau design */
+:root{--fond:#f1f2fb;--carte:#fff;--texte:#14163a;--doux:#62668a;--a:#00a86b;--n:#c3c5d9;--b:#5b4df5}
+@media(prefers-color-scheme:dark){:root{--fond:#0d0e1f;--carte:#181a33;--texte:#f2f3ff;--doux:#a0a4c8;--a:#22d392;--n:#474a6b;--b:#8d82ff}}
+header{background:linear-gradient(120deg,#2a1b8f,#6d28d9 55%,#db2777)}
+button{border-radius:20px}button.on{background:linear-gradient(120deg,#5b4df5,#db2777);color:#fff}
+article{border-radius:18px;box-shadow:0 4px 16px #14163a1c}
+.haut{--v:#e11d62}.moyen{--v:#c96a00}.fort{--v:#078a55}
+.verdict{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--v);color:#fff;border-radius:12px;padding:10px 12px;margin:8px 0 12px}
+.verdict b{font:700 21px "Barlow Condensed",sans-serif;min-width:0}.verdict span{text-align:right;font-size:11px;flex:none}
+.verdict strong{display:block;font:700 30px/1 "Barlow Condensed",sans-serif}
+.face{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:start;gap:6px}
+.face .eq{min-width:0;border:2px solid transparent;border-radius:14px;padding:8px 2px;margin:0}
+.face .f{gap:2px}.face .f i{width:19px;height:19px;font:700 11px/19px Barlow,sans-serif}
+.face .eq b{font-size:17px;hyphens:auto;overflow-wrap:anywhere;line-height:1.1}
+.face .eq.favori{border-color:var(--v);background:color-mix(in srgb,var(--v) 14%,transparent)}
+.face>strong{white-space:nowrap;align-self:center;background:var(--texte);color:var(--carte);border-radius:12px;padding:4px 11px;font-size:32px}
+.coup em{background:var(--v,#5b4df5);white-space:nowrap}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -229,12 +246,15 @@ def forme_detail(nom, hist, rangs):
                    f"<span>{mot} <b>{html.escape(adv)}</b>{rang} {'dom.' if i==0 else 'ext.'}</span><b>{pour}–{contre}</b></div>")
     return f"<div class=bloc-forme><h4>{html.escape(nom)}</h4>{lignes}</div>"
 
+def niveau_confiance(v):
+    return ("fort","forte") if v>=.60 else ("moyen","moyenne") if v>=.45 else ("haut","faible")
+
 def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     e = html.escape
-    def equipe(nom, prof, rang):
+    def equipe(nom, prof, rang, fav):
         mot, coul = niveau(prof["indice"])
         f = "".join(f"<i class={x}>{x}</i>" for x in prof["forme"])
-        return (f"<div class=eq><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{prof['indice']}</span></div>"
+        return (f"<div class='eq{fav}'><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{prof['indice']}</span></div>"
                 f"<b>{e(nom)}</b><small style='color:{coul}'>{rang}e · {mot}</small><div class=f>{f}</div></div>")
     duels = ""
     for titre, cle in (("Buts marqués","bp"),("Buts encaissés","bc"),("Grosses occasions","occ"),("Tirs","tirs"),("Tirs cadrés","cadres"),("Possession %","poss")):
@@ -243,8 +263,19 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
         haut = max(x, y) or 1
         duels += (f"<div class=duel><b>{x:.1f}</b><u><s style='width:{x/haut:.0%}'></s></u><span>{titre}</span>"
                   f"<u class=r><s style='width:{y/haut:.0%}'></s></u><b>{y:.1f}</b></div>")
+    k = 0 if p[0] >= p[2] else 2
+    indecis = p[k] < .40 and abs(buts["xa"]-buts["xb"]) < .25
+    classe, mot_conf = niveau_confiance(p[k])
+    gagnant = "Match indécis" if indecis else f"★ {e(dom if k==0 else ext)} favori"
+    h, g = score
+    if not indecis:  # le score affiché doit suivre le favori
+        if k == 0 and h <= g: h, g = max(g,1)+(g==0), max(g,1)-(g>0)
+        if k == 2 and g <= h: g, h = max(h,1)+(h==0), max(h,1)-(h>0)
+    score = (h, g)
+    fav = ["", ""]
+    if not indecis: fav[k//2] = " favori"
     barre = "".join(f"<span style='width:{v:.1%};background:var(--{k})'></span>" for v,k in zip(p,("a","n","b")))
-    return (f"<article><time>{d:%d/%m à %H:%M}</time><div class=face>{equipe(dom,pa,c['rang'][0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1])}</div>"
+    return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>confiance {mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
             f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
             f"<div class=pied>Buts attendus {buts['xa']:.1f} – {buts['xb']:.1f} · +2,5 buts {buts['plus']:.0%} · les deux marquent {buts['deux']:.0%}</div>"
             f"{forme_detail(dom,ha,rangs)}{forme_detail(ext,hb,rangs)}"
@@ -278,7 +309,7 @@ def classement(hist):
 def bloc_synthese(titre, elements, vide):
     s = f"<article class=synthese><h3>{titre}</h3>"
     for x in elements[:5]:
-        s += (f"<div class=coup><em>{html.escape(x['score'])}</em><div><b>{html.escape(x.get('pari') or x['match'])}</b>"
+        s += (f"<div class='coup {niveau_confiance(x['v'])[0] if 'v' in x else ''}'><em>{html.escape(x['score'])}</em><div><b>{html.escape(x.get('pari') or x['match'])}</b>"
               f"<small>{html.escape(x['match'] if x.get('pari') else x['raison'])}</small></div></div>")
     return s + ("" if elements else f"<p class=vide>{vide}</p>") + "</article>"
 
