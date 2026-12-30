@@ -33,6 +33,14 @@ def liste(d, k):
 def norm(s):
     return "".join(ch for ch in str(s).lower() if ch.isalnum())
 
+LOGOS = {}  # nom du club ou du championnat -> adresse du logo fournie par PitchAPI
+
+def logo(nom, taille=22):
+    initiales = html.escape("".join(mot[0] for mot in nom.split()[:2]).upper())
+    url = LOGOS.get(nom)
+    img = (f"<img src='{html.escape(url)}' alt='' loading=lazy onload=\"this.parentNode.classList.add('ok')\" onerror='this.remove()'>") if url else ""
+    return f"<span class=logo style='--t:{taille}px'>{initiales}{img}</span>"
+
 def trouver_ligues():
     res = {}
     for l in liste(api("/leagues"), "leagues"):
@@ -42,6 +50,7 @@ def trouver_ligues():
             p2 = {"sp":("sp","es"), "ger":("ger","de","deu")}.get(p, (p,))
             if norm(l.get("name")) == n and norm(pays).startswith(p2):
                 res[nom] = l["id"]
+                LOGOS[nom] = l.get("image_url")
     if len(res) < 5: print("Attention, championnats trouvés :", list(res))
     return res
 
@@ -218,6 +227,12 @@ article{border-radius:18px;box-shadow:0 4px 16px #14163a1c}
 .face .eq.favori{border-color:var(--v);background:color-mix(in srgb,var(--v) 14%,transparent)}
 .face>strong{white-space:nowrap;align-self:center;background:var(--texte);color:var(--carte);border-radius:12px;padding:4px 11px;font-size:32px}
 .coup em{background:var(--v,#5b4df5);white-space:nowrap}
+.logo{display:inline-grid;place-items:center;position:relative;width:var(--t);height:var(--t);flex:none;vertical-align:middle;border-radius:50%;background:#fff;color:#2a1b8f;font:700 calc(var(--t)*.38)/1 Barlow,sans-serif;overflow:hidden}
+.logo.ok{font-size:0!important}.logo img{position:absolute;inset:10%;width:80%;height:80%;object-fit:contain}
+.ligue{display:flex;align-items:center;gap:12px;margin:4px 0 10px;padding:14px;border-radius:18px;color:#fff;background:linear-gradient(120deg,#2a1b8f,#6d28d9 55%,#db2777);font:700 28px "Barlow Condensed",sans-serif}
+.coup>div{flex:1;min-width:0}.duo{display:flex;flex:none;gap:3px}
+.face .rond span{background:#fff}
+header{position:relative;overflow:hidden}header::after{content:"⚽";position:absolute;right:-10px;top:-14px;font-size:110px;opacity:.22}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -243,8 +258,8 @@ def forme_detail(nom, hist, rangs):
         rang = f" ({rangs[adv]}e)" if adv in rangs else ""
         mot = {"V":"Bat","N":"Nul contre","D":"Perd contre"}[res]
         lignes += (f"<div class='dernier-match {res}l'><i class={res}>{res}</i>"
-                   f"<span>{mot} <b>{html.escape(adv)}</b>{rang} {'dom.' if i==0 else 'ext.'}</span><b>{pour}–{contre}</b></div>")
-    return f"<div class=bloc-forme><h4>{html.escape(nom)}</h4>{lignes}</div>"
+                   f"<span>{mot} {logo(adv,18)} <b>{html.escape(adv)}</b>{rang} {'dom.' if i==0 else 'ext.'}</span><b>{pour}–{contre}</b></div>")
+    return f"<div class=bloc-forme><h4>{logo(nom,24)} {html.escape(nom)}</h4>{lignes}</div>"
 
 def niveau_confiance(v):
     return ("fort","forte") if v>=.60 else ("moyen","moyenne") if v>=.45 else ("haut","faible")
@@ -254,8 +269,8 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     def equipe(nom, prof, rang, fav):
         mot, coul = niveau(prof["indice"])
         f = "".join(f"<i class={x}>{x}</i>" for x in prof["forme"])
-        return (f"<div class='eq{fav}'><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{prof['indice']}</span></div>"
-                f"<b>{e(nom)}</b><small style='color:{coul}'>{rang}e · {mot}</small><div class=f>{f}</div></div>")
+        return (f"<div class='eq{fav}'><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{logo(nom,40)}</span></div>"
+                f"<b>{e(nom)}</b><small style='color:{coul}'>{rang}e · {mot} {prof['indice']}</small><div class=f>{f}</div></div>")
     duels = ""
     for titre, cle in (("Buts marqués","bp"),("Buts encaissés","bc"),("Grosses occasions","occ"),("Tirs","tirs"),("Tirs cadrés","cadres"),("Possession %","poss")):
         x, y = pa[cle], pb[cle]
@@ -301,7 +316,7 @@ def classement(hist):
                          f"<b>{buts_equipe}–{buts_adv}</b></div>")
         detail = (f"<details class='historique-equipe'><summary>Voir les 5 derniers matchs</summary>"
                   f"<div class='liste-derniers'>{derniers}</div></details>")
-        lignes += (f"<div class='rang'><b>{rang}. {html.escape(n)}</b><em>{p['indice']}</em>"
+        lignes += (f"<div class='rang'><b>{rang}. {logo(n,22)} {html.escape(n)}</b><em>{p['indice']}</em>"
                    f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
                    f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small>{detail}</div>")
     return f"<article><details open><summary>Classement des clubs en forme</summary>{lignes}</details></article>" if lignes else ""
@@ -310,7 +325,7 @@ def bloc_synthese(titre, elements, vide):
     s = f"<article class=synthese><h3>{titre}</h3>"
     for x in elements[:5]:
         s += (f"<div class='coup {niveau_confiance(x['v'])[0] if 'v' in x else ''}'><em>{html.escape(x['score'])}</em><div><b>{html.escape(x.get('pari') or x['match'])}</b>"
-              f"<small>{html.escape(x['match'] if x.get('pari') else x['raison'])}</small></div></div>")
+              f"<small>{html.escape(x['match'] if x.get('pari') else x['raison'])}</small></div><span class=duo>{''.join(logo(c,28) for c in x.get('clubs',()))}</span></div>")
     return s + ("" if elements else f"<p class=vide>{vide}</p>") + "</article>"
 
 def page_synthese(victoires, buts, risques, fav_tennis, surprise_tennis):
@@ -338,6 +353,10 @@ def actualiser():
         for m in sorted(matchs, key=lambda m: m.get("time_utc") or m.get("date") or ""):
             quand = m.get("time_utc") or m.get("date") or ""
             h, a = m["home_team"], m["away_team"]
+            for t in (h, a):
+                if t.get("image_url"): LOGOS[t["name"]] = t["image_url"]
+            ligue = m.get("league") or {}
+            if not LOGOS.get(nom): LOGOS[nom] = ligue.get("image_url")
             pret = len(hist.get(h["name"], [])) >= 4 and len(hist.get(a["name"], [])) >= 4
             joue = m.get("status") == "finished" and m.get("score_home") is not None
             if pret:
@@ -366,7 +385,7 @@ def actualiser():
                     lignes += carte(local, nh, na, pa, pb, p, s, b, c, hist[nh], hist[na], rangs)
                     label = f"{nh} – {na} · {nom} · {local:%d/%m}"
                     def coup(liste_, pari, v):
-                        liste_.append({"match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
+                        liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
                     k = 0 if p[0] > p[2] else 2
                     if p[k] >= .55: coup(victoires, f"{nh if k==0 else na} gagne", p[k])
                     choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
@@ -376,8 +395,8 @@ def actualiser():
                     if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
                         coup(risques, f"{nom_out} gagne ou nul", 1-p[k])
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
-        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{nom}</button>"
-        corps += f"<section id=s{ligue_index}>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
+        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{logo(nom,20)} {nom}</button>"
+        corps += f"<section id=s{ligue_index}><h2 class=ligue>{logo(nom,52)} {nom}</h2>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
 
     tennis_sections = tennis.sections()
     fav_tennis = getattr(tennis, "FAVORIS", [])
