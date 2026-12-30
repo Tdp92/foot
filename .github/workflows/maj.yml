@@ -28,3 +28,7 @@ jobs:
         with:
           path: site
       - uses: actions/deploy-pages@v4
+env:
+  PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
+  TENNIS_KEY: ${{ secrets.TENNIS_KEY }}
+  TZ: Europe/Paris
