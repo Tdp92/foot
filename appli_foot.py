@@ -102,20 +102,48 @@ def profil(hist):
             "att":moy(danger), "def":moy(lambda m,i: danger(m,1-i)),
             "poss":moy(lambda m,i: m["s"].get("poss",[50,50])[i]), "forme":pts}
 
+def forces(joues, h, a):
+    """Buts attendus selon la force des adversaires, la récence et le lieu."""
+    poids = [.5**((len(joues)-1-k)/100) for k in range(len(joues))]  # les matchs récents pèsent plus
+    obs = [(danger(m,0), danger(m,1)) for m in joues]
+    mu = [sum(w*o[i] for w,o in zip(poids,obs))/sum(poids) for i in (0,1)]
+    moy = sum(mu)/2
+    equipes = {m[c] for m in joues for c in ("home","away")}
+    att, deff = dict.fromkeys(equipes,1.0), dict.fromkeys(equipes,1.0)
+    def ratio(t, lieux, pour, k):
+        haut = bas = k*moy
+        for w,o,m in zip(poids,obs,joues):
+            for i in lieux:
+                if m[("home","away")[i]] != t: continue
+                adv = m[("away","home")[i]]
+                j = i if pour else 1-i
+                haut += w*o[j]
+                bas += w*mu[j]*(att[t]*deff[adv] if pour else att[adv]*deff[t])
+        return haut/bas
+    for _ in range(12):
+        att = {t: att[t]*ratio(t,(0,1),True,3) for t in equipes}
+        deff = {t: deff[t]*ratio(t,(0,1),False,3) for t in equipes}
+    # correction propre au lieu : h à domicile, a à l'extérieur
+    return (mu[0]*att[h]*deff[a]*ratio(h,(0,),True,4)*ratio(a,(1,),False,4),
+            mu[1]*att[a]*deff[h]*ratio(a,(1,),True,4)*ratio(h,(0,),False,4))
+
+def bilan(matchs):
+    n = max(1, len(matchs))
+    res = ["V" if m["buts"][i]>m["buts"][1-i] else "N" if m["buts"][i]==m["buts"][1-i] else "D" for m,i in matchs]
+    return {"n":len(matchs), "V":res.count("V"), "N":res.count("N"), "D":res.count("D"),
+            "bp":sum(m["buts"][i] for m,i in matchs)/n, "bc":sum(m["buts"][1-i] for m,i in matchs)/n,
+            "ppm":(3*res.count("V")+res.count("N"))/n, "serie":res[-5:]}
+
 def contexte(hist, rangs, h, a, quand):
     """Infos en plus de la forme : saison, domicile/extérieur, repos, face-à-face."""
-    def moy(matchs, adverse):
-        v = [m["buts"][1-i if adverse else i] for m,i in matchs]
-        return sum(v)/len(v) if v else 1.35
     ha, hb = hist[h], hist[a]
-    dom = [x for x in ha if x[1]==0] or ha
-    ext = [x for x in hb if x[1]==1] or hb
     def repos(x):
         try: return (datetime.fromisoformat(quand[:10]) - datetime.fromisoformat(x[-1][0]["date"][:10])).days
         except ValueError: return 7
     duels = [m["buts"][i]-m["buts"][1-i] for m,i in ha if a in (m["home"], m["away"])]
-    return {"lieu": ((moy(dom,False)+moy(ext,True))/2, (moy(ext,False)+moy(dom,True))/2),
-            "saison": ((moy(ha,False)+moy(hb,True))/2*1.10, (moy(hb,False)+moy(ha,True))/2*.90),
+    joues = sorted((m for l in hist.values() for m,i in l if i==0), key=lambda m: m["date"])
+    return {"modele": forces(joues, h, a),
+            "bilan": (bilan([x for x in ha if x[1]==0]), bilan([x for x in hb if x[1]==1])),
             "repos": (repos(ha), repos(hb)), "rang": (rangs.get(h), rangs.get(a)),
             "duel": sum(duels)/len(duels) if duels else 0}
 
@@ -141,7 +169,7 @@ def estimer(a, b, c, adj_a=0, adj_b=0):
             (b["att"]+a["def"])/2*.90*(1+(b["poss"]-50)*.003))
     x = []
     for i,adj in enumerate((adj_a, adj_b)):
-        v = .50*base[i] + .25*c["lieu"][i] + .25*c["saison"][i]
+        v = .80*c["modele"][i] + .20*base[i]
         v *= (1+adj/100) * (.95 if c["repos"][i] < 4 else 1)
         v *= 1 + max(-.06, min(.06, c["duel"]*.03*(1 if i==0 else -1)))
         x.append(max(.2, v))
@@ -233,6 +261,10 @@ article{border-radius:18px;box-shadow:0 4px 16px #14163a1c}
 .coup>div{flex:1;min-width:0}.duo{display:flex;flex:none;gap:3px}
 .face .rond span{background:#fff}
 header{position:relative;overflow:hidden}header::after{content:"⚽";position:absolute;right:-10px;top:-14px;font-size:110px;opacity:.22}
+.lieux{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.lieux>div{background:#8881;border-radius:12px;padding:9px;min-width:0}
+.lieux small,.lieux span{display:block;font-size:12px;color:var(--doux)}.lieux strong{display:block;font:700 20px "Barlow Condensed",sans-serif}
+.lieux .f{gap:2px}.lieux .f i{width:19px;height:19px;font:700 11px/19px Barlow,sans-serif}
+.alerte{margin-top:8px;border-radius:10px;padding:8px 10px;background:#c96a0026;font-weight:600;font-size:13px}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -264,6 +296,20 @@ def forme_detail(nom, hist, rangs):
 def niveau_confiance(v):
     return ("fort","forte") if v>=.60 else ("moyen","moyenne") if v>=.45 else ("haut","faible")
 
+def bloc_lieux(dom, ext, bilans):
+    cases = ""
+    for nom, titre, b in ((dom,"à domicile",bilans[0]), (ext,"à l'extérieur",bilans[1])):
+        pastilles = "".join(f"<i class={x}>{x}</i>" for x in b["serie"])
+        cases += (f"<div><small>{html.escape(nom)} {titre}</small><strong>{b['ppm']:.1f} pts/match</strong>"
+                  f"<span>{b['V']}V {b['N']}N {b['D']}D</span><span>{b['bp']:.1f} marqués · {b['bc']:.1f} encaissés</span>"
+                  f"<div class=f>{pastilles}</div></div>")
+    return f"<div class=lieux>{cases}</div>"
+
+def fragile(p, c):
+    """Favori qui prend peu de points dans la configuration du match."""
+    k = 0 if p[0] >= p[2] else 1
+    return c["bilan"][k]["n"] >= 3 and c["bilan"][k]["ppm"] < 1.2
+
 def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     e = html.escape
     def equipe(nom, prof, rang, fav):
@@ -291,6 +337,8 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     if not indecis: fav[k//2] = " favori"
     barre = "".join(f"<span style='width:{v:.1%};background:var(--{k})'></span>" for v,k in zip(p,("a","n","b")))
     return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>confiance {mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
+            f"{bloc_lieux(dom,ext,c['bilan'])}"
+            f"{'<div class=alerte>⚠ Favori faible dans cette configuration (domicile/extérieur) : prudence</div>' if fragile(p,c) and not indecis else ''}"
             f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
             f"<div class=pied>Buts attendus {buts['xa']:.1f} – {buts['xb']:.1f} · +2,5 buts {buts['plus']:.0%} · les deux marquent {buts['deux']:.0%}</div>"
             f"{forme_detail(dom,ha,rangs)}{forme_detail(ext,hb,rangs)}"
@@ -387,7 +435,7 @@ def actualiser():
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
                     k = 0 if p[0] > p[2] else 2
-                    if p[k] >= .55: coup(victoires, f"{nh if k==0 else na} gagne", p[k])
+                    if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
                     choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
                                  ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
                     if choix[1] >= .60: coup(paris_buts, *choix)
