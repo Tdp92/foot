@@ -1,4 +1,4 @@
-"""Analyse des 5 grands championnats, sans cotes ni pronostics. Données : pitchapi.dev"""
+"""Analyse des 5 grands championnats + synthèse globale football/tennis."""
 import tennis
 import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
@@ -66,7 +66,7 @@ def stats(mid, cache):
     return out
 
 def danger(m, i):
-    """Niveau offensif d'un match, en 'équivalent buts' : buts, tirs, cadrés, grosses occasions."""
+    """Niveau offensif d'un match, en 'équivalent buts'."""
     s, buts = m["s"], m["buts"][i]
     parts = [(buts, .35)]
     for k, coef, poids in (("occ",.5,.30), ("cadres",.3,.20), ("tirs",.11,.15)):
@@ -136,14 +136,19 @@ time,.pied{color:var(--doux);font-size:13px}
 .rond span{width:50px;height:50px;border-radius:50%;background:var(--carte);display:grid;place-items:center;font:700 24px "Barlow Condensed",sans-serif}
 summary{padding:10px 0 4px;font-weight:600;cursor:pointer}
 .duel{display:grid;grid-template-columns:30px 1fr 112px 1fr 30px;gap:5px;align-items:center;font-size:13px;margin:7px 0;text-align:center}
-u{display:flex;height:8px;background:#8883;border-radius:4px;text-decoration:none;overflow:hidden}u s{background:var(--a)}
-.duel u:not(.r){justify-content:flex-end}u.r s{background:var(--b)}
-.rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}.rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
+.duel u{display:flex;height:8px;background:#8883;border-radius:4px;text-decoration:none;overflow:hidden}
+.duel u s{background:var(--a)}.duel u.r{justify-content:flex-end}.duel u.r s{background:var(--b)}
+.rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}
+.rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
+.synthese h2{font:700 25px "Barlow Condensed",sans-serif;margin:8px 0}
+.synthese h3{font:700 20px "Barlow Condensed",sans-serif;margin:4px 0 12px}
+.synthese .rang{padding:9px 0;border-bottom:1px solid #8883}
+.synthese .rang:last-child{border:0}.tag{font-size:12px;color:var(--doux)}
 </style>"""
 SCRIPT = """<script>
-function voir(i){for(let k=0;k<7;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
+function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
 if(s){s.hidden=k!=i;o.className=k==i?'on':''}}history.replaceState(null,'','#'+i)}
-voir(+location.hash.slice(1)||0)</script>"""
+voir(Number(location.hash.slice(1))||0)</script>"""
 
 def niveau(n):
     return ("En feu","#14a05c") if n>=70 else ("En forme","#5a9e2f") if n>=55 else ("Moyen","#d08a12") if n>=40 else ("En difficulté","#c0392f")
@@ -185,11 +190,32 @@ def classement(hist):
                    f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small></div>")
     return f"<article><details><summary>Classement de forme</summary>{lignes}</details></article>" if lignes else ""
 
+def bloc_synthese(titre, elements, vide):
+    s = f"<article class='synthese'><h3>{titre}</h3>"
+    if not elements:
+        s += f"<p class=vide>{vide}</p>"
+    else:
+        for i,x in enumerate(elements[:5],1):
+            s += (f"<div class=rang><b>{i}. {html.escape(x['match'])}</b><em>{html.escape(x['score'])}</em>"
+                  f"<small>{html.escape(x['raison'])}</small></div>")
+    return s + "</article>"
+
+def page_synthese(fav_foot, surprise_foot, fav_tennis, surprise_tennis):
+    return ("<section id='s0'><article class=synthese><h2>Vue globale</h2>"
+            "<p class=tag>Les sélections les plus intéressantes selon les statistiques récentes de tes modèles. "
+            "Les scores sont des indices de confiance, pas des probabilités garanties.</p></article>"
+            + bloc_synthese("⚽ Favoris football", fav_foot, "Aucun favori ne dépasse le seuil retenu.")
+            + bloc_synthese("⚡ Surprises football", surprise_foot, "Aucune surprise ne remplit les critères.")
+            + bloc_synthese("🎾 Favoris tennis", fav_tennis, "Aucun favori suffisamment net.")
+            + bloc_synthese("🔥 Surprises tennis", surprise_tennis, "Aucune surprise suffisamment intéressante.")
+            + "</section>")
+
 def actualiser():
     cache = json.loads(lire("cache.json", "{}"))
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
     corps, onglets, bons, total = "", "", 0, 0
-    for nom, lid in trouver_ligues().items():
+    favoris_foot, surprises_foot = [], []
+    for ligue_index, (nom, lid) in enumerate(trouver_ligues().items(), 1):
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
         hist, lignes = {}, ""
@@ -202,10 +228,11 @@ def actualiser():
                 pa, pb = profil(hist[h["name"]]), profil(hist[a["name"]])
             if joue:
                 buts = [m["score_home"], m["score_away"]]
-                if pret:  # test sur le passé, avec les seules données d'avant match
+                if pret:
                     p, _ = estimer(pa, pb)
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
-                    bons += p.index(max(p)) == reel; total += 1
+                    bons += p.index(max(p)) == reel
+                    total += 1
                 x = {"buts": buts, "s": stats(m["id"], cache)}
                 hist.setdefault(h["name"], []).append((x,0))
                 hist.setdefault(a["name"], []).append((x,1))
@@ -214,29 +241,60 @@ def actualiser():
                 if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
                 if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
                     p, s = estimer(pa, pb, adj.get(norm(h["name"]),0), adj.get(norm(a["name"]),0))
-                    e = html.escape
                     lignes += carte(d.astimezone(), h["name"], a["name"], pa, pb, p, s)
+                    match_label = f"{h['name']} – {a['name']} ({nom})"
+                    # Favori : probabilité estimée de victoire >= 65 %, hors match trop équilibré.
+                    if max(p[0],p[2]) >= 0.65:
+                        idx = 0 if p[0] > p[2] else 2
+                        equipe_fav = h["name"] if idx == 0 else a["name"]
+                        favoris_foot.append({
+                            "match": match_label, "score": f"{p[idx]:.0%}",
+                            "raison": f"{equipe_fav} : favori net selon le modèle."
+                        })
+                    # Surprise : outsider estimé entre 20 et 45 %, avec indice de forme nettement meilleur.
+                    if p[0] > p[2]:
+                        proba_out, outsider, favori, nom_out = p[2], pb, pa, a["name"]
+                    else:
+                        proba_out, outsider, favori, nom_out = p[0], pa, pb, h["name"]
+                    ecart = outsider["indice"] - favori["indice"]
+                    if 0.20 <= proba_out <= 0.45 and ecart >= 8:
+                        score_surprise = min(95, int(proba_out*100 + ecart*1.5))
+                        surprises_foot.append({
+                            "match": match_label, "score": f"{score_surprise}/100",
+                            "raison": f"{nom_out} est outsider mais possède un indice de forme supérieur de {ecart:.0f} points."
+                        })
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
-        i = list(LIGUES.values()).index(nom)
-        onglets += f"<button onclick='voir({i})' id=o{i}>{nom}</button>"
-        corps += f"<section id=s{i}>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
-    for i,(titre,contenu) in enumerate(tennis.sections(), 5):
+        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{nom}</button>"
+        corps += f"<section id=s{ligue_index}>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
+
+    tennis_sections = tennis.sections()
+    fav_tennis = getattr(tennis, "FAVORIS", [])
+    surprise_tennis = getattr(tennis, "SURPRISES", [])
+    for i,(titre,contenu) in enumerate(tennis_sections, 6):
         onglets += f"<button onclick='voir({i})' id=o{i}>{titre}</button>"
         corps += f"<section id=s{i}>{contenu}</section>"
+
+    favoris_foot.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
+    surprises_foot.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
+    surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    synthese = page_synthese(favoris_foot, surprises_foot, fav_tennis, surprise_tennis)
     fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps ({total} matchs testés)" if total else ""
     page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
-            f"<nav>{onglets}</nav><main>{corps}</main>" + SCRIPT)
+            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese}{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
 
 if __name__ == "__main__":
-    if os.environ.get("CI"):  # en ligne : une seule mise à jour
+    if os.environ.get("CI"):
         actualiser()
         raise SystemExit
     premier = True
     while True:
         try:
             actualiser()
-            if premier: webbrowser.open((DIR/"analyse.html").as_uri()); premier = False
+            if premier:
+                webbrowser.open((DIR/"analyse.html").as_uri())
+                premier = False
         except Exception as e:
             print("Erreur :", repr(e))
         time.sleep(3*3600)
