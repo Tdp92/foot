@@ -646,7 +646,8 @@ def actualiser():
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
-              donnees_espn = charger_espn(nom)
+    donnees_espn = charger_espn(nom)
+    print("Analyse :", nom)
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
         hist, lignes = {}, ""
