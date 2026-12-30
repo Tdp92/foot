@@ -77,7 +77,17 @@ def profil(hist):
     poids = [1 + j/5 for j in range(len(der))]
     moy = lambda f: sum(f(m,i)*p for (m,i),p in zip(der,poids)) / sum(poids)
     pts = "".join("V" if m["buts"][i]>m["buts"][1-i] else "N" if m["buts"][i]==m["buts"][1-i] else "D" for m,i in hist[-5:])
-    return {"att":moy(danger), "def":moy(lambda m,i: danger(m,1-i)),
+    cinq = hist[-5:]
+    def m5(cle, adverse=False):
+        v = [m["s"][cle][1-i if adverse else i] for m,i in cinq if cle in m["s"]]
+        return sum(v)/len(v) if v else None
+    creer, subir = sum(danger(m,i) for m,i in cinq), sum(danger(m,1-i) for m,i in cinq)
+    points = sum({"V":3,"N":1,"D":0}[c] for c in pts) / (3*len(pts))
+    return {"indice": round(50*points + 50*creer/max(.01,creer+subir)),
+            "bp": sum(m["buts"][i] for m,i in cinq)/len(cinq), "bc": sum(m["buts"][1-i] for m,i in cinq)/len(cinq),
+            "occ": m5("occ"), "tirs": m5("tirs"), "cadres": m5("cadres"),
+            "serie": [(danger(m,i), danger(m,1-i)) for m,i in hist[-8:]],
+            "att":moy(danger), "def":moy(lambda m,i: danger(m,1-i)),
             "poss":moy(lambda m,i: m["s"].get("poss",[50,50])[i]), "forme":pts}
 
 def estimer(a, b, adj_a=0, adj_b=0):
@@ -98,10 +108,86 @@ def ajustements():
         except ValueError: pass
     return res
 
+ENTETE = """<!doctype html><html lang=fr><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><meta name=theme-color content="#0f5c3a">
+<meta http-equiv=refresh content=1800><title>Analyse foot</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600;700&display=swap" rel=stylesheet>
+<style>
+:root{color-scheme:light dark;--fond:#eef3ef;--carte:#fff;--texte:#10231a;--doux:#5d7066;--a:#0f8a50;--n:#b9c4be;--b:#2558c7}
+@media(prefers-color-scheme:dark){:root{--fond:#0c1812;--carte:#15251c;--texte:#eef6f1;--doux:#93a99d;--a:#35c67f;--n:#4a5b52;--b:#6b97ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--fond);color:var(--texte);font:15px Barlow,system-ui,sans-serif}
+header{background:repeating-linear-gradient(90deg,#0f5c3a 0 48px,#126a43 48px 96px);color:#fff;padding:22px 16px 16px}
+h1{margin:0;font:700 38px "Barlow Condensed",sans-serif}header p{margin:4px 0 0;opacity:.85;font-size:13px}
+nav{position:sticky;top:0;display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:var(--fond)}
+button{flex:none;border:0;border-radius:6px;padding:9px 13px;background:var(--carte);color:var(--texte);font:600 17px "Barlow Condensed",sans-serif}
+button.on{background:var(--texte);color:var(--fond)}main{max-width:600px;margin:auto;padding:0 12px 30px}
+article{background:var(--carte);border-radius:12px;padding:14px;margin-bottom:10px}
+time,.pied{color:var(--doux);font-size:13px}
+.eq{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+.eq b{font:700 23px "Barlow Condensed",sans-serif}.eq strong{font:700 30px "Barlow Condensed",sans-serif;min-width:24px;text-align:right}
+.f{display:flex;gap:3px;margin-top:2px}.f i{width:16px;height:16px;border-radius:3px;font:700 10px/16px Barlow,sans-serif;text-align:center;color:#fff;font-style:normal}
+.V{background:#14804a}.N{background:#7b877f}.D{background:#c0392f}
+.barre{display:flex;gap:2px;height:8px;margin:12px 0 5px}.barre span{border-radius:2px}
+.pc{display:flex;justify-content:space-between;font-weight:600}.pied{margin-top:6px}.vide{text-align:center;color:var(--doux);padding:30px}
+.face{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center;text-align:center}
+.face .eq{display:flex;flex-direction:column;align-items:center;gap:3px}.face>strong{font:700 34px "Barlow Condensed",sans-serif}
+.rond{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--v)*1%),#8884 0)}
+.rond span{width:50px;height:50px;border-radius:50%;background:var(--carte);display:grid;place-items:center;font:700 24px "Barlow Condensed",sans-serif}
+summary{padding:10px 0 4px;font-weight:600;cursor:pointer}
+.duel{display:grid;grid-template-columns:30px 1fr 112px 1fr 30px;gap:5px;align-items:center;font-size:13px;margin:7px 0;text-align:center}
+u{display:flex;height:8px;background:#8883;border-radius:4px;text-decoration:none;overflow:hidden}u s{background:var(--a)}
+.duel u:not(.r){justify-content:flex-end}u.r s{background:var(--b)}
+.rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}.rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
+</style>"""
+SCRIPT = """<script>
+function voir(i){for(let k=0;k<5;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
+if(s){s.hidden=k!=i;o.className=k==i?'on':''}}history.replaceState(null,'','#'+i)}
+voir(+location.hash.slice(1)||0)</script>"""
+
+def niveau(n):
+    return ("En feu","#14a05c") if n>=70 else ("En forme","#5a9e2f") if n>=55 else ("Moyen","#d08a12") if n>=40 else ("En difficulté","#c0392f")
+
+def graphe(nom, prof):
+    haut = max(max(x) for x in prof["serie"]) or 1
+    barres = "".join(f"<rect x={k*34+4} y={60-c/haut*56:.0f} width=12 height={c/haut*56:.0f} fill='#14a05c'/>"
+                     f"<rect x={k*34+17} y={60-d/haut*56:.0f} width=12 height={d/haut*56:.0f} fill='#c0392f'/>"
+                     for k,(c,d) in enumerate(prof["serie"]))
+    return f"<p>{html.escape(nom)}</p><svg viewBox='0 0 276 62' width=100%>{barres}</svg>"
+
+def carte(d, dom, ext, pa, pb, p, score):
+    e = html.escape
+    def equipe(nom, prof):
+        mot, coul = niveau(prof["indice"])
+        f = "".join(f"<i class={c}>{c}</i>" for c in prof["forme"])
+        return (f"<div class=eq><div class=rond style='--v:{prof['indice']};--c:{coul}'><span>{prof['indice']}</span></div>"
+                f"<b>{e(nom)}</b><small style='color:{coul}'>{mot}</small><div class=f>{f}</div></div>")
+    duels = ""
+    for titre, cle in (("Buts marqués","bp"),("Buts encaissés","bc"),("Grosses occasions","occ"),("Tirs","tirs"),("Tirs cadrés","cadres"),("Possession %","poss")):
+        x, y = pa[cle], pb[cle]
+        if x is None or y is None: continue
+        haut = max(x, y) or 1
+        duels += (f"<div class=duel><b>{x:.1f}</b><u><s style='width:{x/haut:.0%}'></s></u><span>{titre}</span>"
+                  f"<u class=r><s style='width:{y/haut:.0%}'></s></u><b>{y:.1f}</b></div>")
+    barre = "".join(f"<span style='width:{v:.1%};background:var(--{c})'></span>" for v,c in zip(p,("a","n","b")))
+    return (f"<article><time>{d:%d/%m à %H:%M}</time><div class=face>{equipe(dom,pa)}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb)}</div>"
+            f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
+            f"<details><summary>Stats par match (5 derniers)</summary>{duels}</details>"
+            f"<details><summary>Graphiques : danger créé (vert) et subi (rouge)</summary>{graphe(dom,pa)}{graphe(ext,pb)}</details></article>")
+
+def classement(hist):
+    lignes = ""
+    equipes = sorted(((n, profil(h)) for n,h in hist.items() if len(h)>=4), key=lambda x: -x[1]["indice"])
+    for rang,(n,p) in enumerate(equipes, 1):
+        occ = "–" if p["occ"] is None else f"{p['occ']:.1f}"
+        lignes += (f"<div class=rang><b>{rang}. {html.escape(n)}</b><em>{p['indice']}</em>"
+                   f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
+                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small></div>")
+    return f"<article><details><summary>Classement de forme</summary>{lignes}</details></article>" if lignes else ""
+
 def actualiser():
     cache = json.loads(lire("cache.json", "{}"))
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
-    corps, bons, total = "", 0, 0
+    corps, onglets, bons, total = "", "", 0, 0
     for nom, lid in trouver_ligues().items():
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
@@ -128,17 +214,14 @@ def actualiser():
                 if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
                     p, s = estimer(pa, pb, adj.get(norm(h["name"]),0), adj.get(norm(a["name"]),0))
                     e = html.escape
-                    lignes += (f"<div class=m><small>{d.astimezone():%d/%m %H:%M}</small><b>{e(h['name'])} – {e(a['name'])}</b>"
-                      f"<div>1 : {p[0]:.0%} · N : {p[1]:.0%} · 2 : {p[2]:.0%} · score le plus probable {s[0]}-{s[1]}</div>"
-                      f"<small>Forme {pa['forme']} / {pb['forme']} · possession {pa['poss']:.0f}% / {pb['poss']:.0f}%</small></div>")
+                    lignes += carte(d.astimezone(), h["name"], a["name"], pa, pb, p, s)
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
-        corps += f"<h2>{nom}</h2>" + (lignes or "<p>Aucun match à estimer dans les 10 jours.</p>")
-    fiab = f"Test sur la saison : {bons/total:.0%} de bonnes issues sur {total} matchs." if total else ""
-    page = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-      "<meta http-equiv=refresh content=600><title>Analyse foot</title><style>:root{color-scheme:light dark}"
-      "body{font-family:system-ui;max-width:640px;margin:auto;padding:12px}.m{border:1px solid #8886;border-radius:10px;padding:10px;margin:8px 0}"
-      "b,small{display:block}</style><h1>Analyse foot</h1>"
-      f"<p>Mis à jour le {datetime.now():%d/%m à %H:%M}. {fiab}</p>{corps}")
+        i = list(LIGUES.values()).index(nom)
+        onglets += f"<button onclick='voir({i})' id=o{i}>{nom}</button>"
+        corps += f"<section id=s{i}>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
+    fiab = f"Bon résultat trouvé {bons/total:.0%} du temps ({total} matchs testés)" if total else ""
+    page = (ENTETE + f"<header><h1>Analyse foot</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
+            f"<nav>{onglets}</nav><main>{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
 
 if __name__ == "__main__":
