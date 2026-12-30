@@ -347,27 +347,64 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
 
 def classement(hist):
     lignes = ""
-    equipes = sorted(((n, profil(h)) for n,h in hist.items() if len(h)>=4), key=lambda x: -x[1]["indice"])
-    for rang,(n,p) in enumerate(equipes, 1):
+
+    equipes = sorted(
+        ((n, profil(h)) for n, h in hist.items() if len(h) >= 4),
+        key=lambda x: -x[1]["indice"]
+    )
+
+    for rang, (n, p) in enumerate(equipes, 1):
         occ = "–" if p["occ"] is None else f"{p['occ']:.1f}"
+
         cinq = hist[n][-5:]
         derniers = ""
+
         for match, cote in reversed(cinq):
             buts_equipe = match["buts"][cote]
             buts_adv = match["buts"][1-cote]
             adversaire = match["away"] if cote == 0 else match["home"]
-            resultat = "V" if buts_equipe > buts_adv else "N" if buts_equipe == buts_adv else "D"
-            classe = "V" if resultat == "V" else "N" if resultat == "N" else "D"
+
+            resultat = (
+                "V" if buts_equipe > buts_adv
+                else "N" if buts_equipe == buts_adv
+                else "D"
+            )
+
+            classe = resultat
             lieu = "dom." if cote == 0 else "ext."
-            derniers += (f"<div class='dernier-match'><i class='{classe}'>{resultat}</i>"
-                         f"<span>{lieu} vs {html.escape(adversaire)}</span>"
-                         f"<b>{buts_equipe}–{buts_adv}</b></div>")
-        detail = (f"<details class='historique-equipe'><summary>Voir les 5 derniers matchs</summary>"
-                  f"<div class='liste-derniers'>{derniers}</div></details>")
-        lignes += (f"<div class='rang'><b>{rang}. {logo(n,22)} {html.escape(n)}</b><em>{p['indice']}</em>"
-                   f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
-                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small>{detail}</div>")
-    return f"<article><details open><summary>Classement des clubs en forme</summary>{lignes}</details></article>" if lignes else ""
+
+            derniers += (
+                f"<div class='dernier-match'>"
+                f"<i class='{classe}'>{resultat}</i>"
+                f"<span>{lieu} vs {html.escape(adversaire)}</span>"
+                f"<b>{buts_equipe}–{buts_adv}</b>"
+                f"</div>"
+            )
+
+        # Historique replié par défaut
+        detail = (
+            f"<details class='historique-equipe'>"
+            f"<summary>Voir les 5 derniers matchs</summary>"
+            f"<div class='liste-derniers'>{derniers}</div>"
+            f"</details>"
+        )
+
+        lignes += (
+            f"<div class='rang'>"
+            f"<b>{rang}. {logo(n,22)} {html.escape(n)}</b>"
+            f"<em>{p['indice']}</em>"
+            f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
+            f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small>"
+            f"{detail}"
+            f"</div>"
+        )
+
+    return (
+        f"<article><details open>"
+        f"<summary>Classement des clubs en forme</summary>"
+        f"{lignes}</details></article>"
+        if lignes else ""
+    )
 
 def bloc_synthese(titre, elements, vide):
     s = f"<article class=synthese><h3>{titre}</h3>"
