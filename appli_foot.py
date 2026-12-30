@@ -635,69 +635,278 @@ def espn_infos_match(ligue, domicile, exterieur):
             "absences", {}
         ).get(espn_norm(exterieur), []),
     }
-        if joue:
-                buts = [m["score_home"], m["score_away"]]
-        if pret:
+
+def actualiser():
+    cache = json.loads(lire("cache.json", "{}"))
+    adj = ajustements()
+    maintenant = datetime.now(timezone.utc)
+
+    corps, onglets = "", ""
+    bons = total = bons_buts = 0
+    victoires, paris_buts, risques = [], [], []
+
+    for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
+        donnees_espn = charger_espn(nom)
+        print("Analyse :", nom)
+
+        matchs = liste(
+            api(f"/leagues/{lid}/matches?status=all"),
+            "matches"
+        )
+
+        hist = {}
+        lignes = ""
+
+        for m in sorted(
+            matchs,
+            key=lambda m: m.get("time_utc") or m.get("date") or ""
+        ):
+            quand = m.get("time_utc") or m.get("date") or ""
+            h = m["home_team"]
+            a = m["away_team"]
+
+            for t in (h, a):
+                if t.get("image_url"):
+                    LOGOS[t["name"]] = t["image_url"]
+
+            ligue = m.get("league") or {}
+            if not LOGOS.get(nom):
+                LOGOS[nom] = ligue.get("image_url")
+
+            nh, na = h["name"], a["name"]
+
+            pret = (
+                len(hist.get(nh, [])) >= 4
+                and len(hist.get(na, [])) >= 4
+            )
+
+            joue = (
+                m.get("status") == "finished"
+                and m.get("score_home") is not None
+                and m.get("score_away") is not None
+            )
+
+            if pret:
+                pa = profil(hist[nh])
+                pb = profil(hist[na])
+
+                rangs = espn_enrichir_rangs(
+                    nom,
+                    classer(hist)
+                )
+
+                c = contexte(hist, rangs, nh, na, quand)
+
+            if joue:
+                buts = [
+                    m["score_home"],
+                    m["score_away"]
+                ]
+
+                if pret:
                     p, _, b = estimer(pa, pb, c)
-                    bons_buts += (b["plus"] >= .5) == (sum(buts) > 2)
-                    reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
+
+                    bons_buts += (
+                        (b["plus"] >= .5)
+                        == (sum(buts) > 2)
+                    )
+
+                    reel = (
+                        0 if buts[0] > buts[1]
+                        else 1 if buts[0] == buts[1]
+                        else 2
+                    )
+
                     bons += p.index(max(p)) == reel
                     total += 1
-                x = {"buts": buts, "s": stats(m["id"], cache), "date": quand,
-                     "home": h["name"], "away": a["name"]}
-                hist.setdefault(h["name"], []).append((x,0))
-                hist.setdefault(a["name"], []).append((x,1))
-            elif pret and quand:
-                d = datetime.fromisoformat(quand.replace("Z","+00:00")
-        if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
-        if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
-                    nh, na = h["name"], a["name"]
-                    p, s, b = estimer(pa, pb, c, adj.get(norm(nh),0), adj.get(norm(na),0))
-                    local = d.astimezone()
-                    lignes += carte(local, nh, na, pa, pb, p, s, b, c, hist[nh], hist[na], rangs)
-                    label = f"{nh} – {na} · {nom} · {local:%d/%m}"
-                    def coup(liste_, pari, v):
-                        liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
-                    k = 0 if p[0] > p[2] else 2
-        if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
-                    choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
-                                 ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
-        if choix[1] >= .60: coup(paris_buts, *choix)
-                    nom_out, outsider, favori = (na, pb, pa) if k==0 else (nh, pa, pb)
-        if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
-                        coup(risques, f"{nom_out} gagne ou nul", 1-p[k])
-        (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
-        onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{logo(nom,20)} {nom}</button>"
-        corps += f"<section id=s{ligue_index}><h2 class=ligue>{logo(nom,52)} {nom}</h2>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
 
+                x = {
+                    "buts": buts,
+                    "s": stats(m["id"], cache),
+                    "date": quand,
+                    "home": nh,
+                    "away": na
+                }
+
+                hist.setdefault(nh, []).append((x, 0))
+                hist.setdefault(na, []).append((x, 1))
+
+            elif pret and quand:
+                try:
+                    d = datetime.fromisoformat(
+                        quand.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    continue
+
+                if not d.tzinfo:
+                    d = d.replace(tzinfo=timezone.utc)
+
+                if (
+                    maintenant - timedelta(hours=3)
+                    < d
+                    < maintenant + timedelta(days=10)
+                ):
+                    p, score, b = estimer(
+                        pa,
+                        pb,
+                        c,
+                        adj.get(norm(nh), 0),
+                        adj.get(norm(na), 0)
+                    )
+
+                    local = d.astimezone()
+
+                    lignes += carte(
+                        local, nh, na,
+                        pa, pb, p, score, b, c,
+                        hist[nh], hist[na], rangs
+                    )
+
+                    label = f"{nh} – {na} · {nom} · {local:%d/%m}"
+
+                    def coup(liste_, pari, v):
+                        liste_.append({
+                            "clubs": (nh, na),
+                            "match": label,
+                            "pari": pari,
+                            "score": f"{v:.0%}",
+                            "v": v
+                        })
+
+                    k = 0 if p[0] > p[2] else 2
+
+                    if p[k] >= .55 and not fragile(p, c):
+                        coup(
+                            victoires,
+                            f"{nh if k == 0 else na} gagne",
+                            p[k]
+                        )
+
+                    choix = max(
+                        (
+                            ("Plus de 2,5 buts", b["plus"]),
+                            ("Moins de 2,5 buts", 1 - b["plus"]),
+                            ("Les deux équipes marquent", b["deux"])
+                        ),
+                        key=lambda x: x[1]
+                    )
+
+                    if choix[1] >= .60:
+                        coup(paris_buts, *choix)
+
+                    nom_out, outsider, favori = (
+                        (na, pb, pa)
+                        if k == 0
+                        else (nh, pa, pb)
+                    )
+
+                    if (
+                        1 - p[k] >= .45
+                        and outsider["indice"] - favori["indice"] >= 8
+                    ):
+                        coup(
+                            risques,
+                            f"{nom_out} gagne ou nul",
+                            1 - p[k]
+                        )
+
+        (DIR / "cache.json").write_text(
+            json.dumps(cache),
+            encoding="utf-8"
+        )
+
+        onglets += (
+            f"<button onclick='voir({ligue_index})' "
+            f"id=o{ligue_index}>{logo(nom, 20)} {nom}</button>"
+        )
+
+        corps += (
+            f"<section id=s{ligue_index}>"
+            f"<h2 class=ligue>{logo(nom, 52)} {nom}</h2>"
+            + classement(hist)
+            + (
+                lignes
+                or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>"
+            )
+            + "</section>"
+        )
+
+    # MODULE TENNIS : conservé
     tennis_sections = tennis.sections()
     fav_tennis = getattr(tennis, "FAVORIS", [])
     surprise_tennis = getattr(tennis, "SURPRISES", [])
-    for i,(titre,contenu) in enumerate(tennis_sections, 6):
-        onglets += f"<button onclick='voir({i})' id=o{i}>{titre}</button>"
+
+    for i, (titre, contenu) in enumerate(tennis_sections, 6):
+        onglets += (
+            f"<button onclick='voir({i})' id=o{i}>{titre}</button>"
+        )
         corps += f"<section id=s{i}>{contenu}</section>"
 
+    # TRI DES SYNTHÈSES
     for l in (victoires, paris_buts, risques):
         l.sort(key=lambda x: x["v"], reverse=True)
-    fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
-    surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
-    synthese = page_synthese(victoires, paris_buts, risques, fav_tennis, surprise_tennis)
-    fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps  · plus/moins de 2,5 buts : {bons_buts/total:.0%} ({total} matchs testés)" if total else ""
-    page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
-            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese}{corps}</main>" + SCRIPT)
-    (DIR/"analyse.html").write_text(page, encoding="utf-8")
+
+    fav_tennis.sort(
+        key=lambda x: int(x["score"].rstrip("%")),
+        reverse=True
+    )
+
+    surprise_tennis.sort(
+        key=lambda x: int(x["score"].split("/")[0]),
+        reverse=True
+    )
+
+    synthese = page_synthese(
+        victoires,
+        paris_buts,
+        risques,
+        fav_tennis,
+        surprise_tennis
+    )
+
+    fiab = (
+        f"Foot : bon résultat trouvé {bons/total:.0%} du temps "
+        f"· plus/moins de 2,5 buts : {bons_buts/total:.0%} "
+        f"({total} matchs testés)"
+        if total else ""
+    )
+
+    page = (
+        ENTETE
+        + f"<header><h1>Analyse sport</h1>"
+        f"<p>Actualisé le {datetime.now():%d/%m à %H:%M}"
+        f"<br>{fiab}</p></header>"
+        f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>"
+        f"{onglets}</nav><main>{synthese}{corps}</main>"
+        + SCRIPT
+    )
+
+    (DIR / "analyse.html").write_text(
+        page,
+        encoding="utf-8"
+    )
+
 
 if __name__ == "__main__":
     if os.environ.get("CI"):
         actualiser()
         raise SystemExit
+
     premier = True
+
     while True:
         try:
             actualiser()
+
             if premier:
-                webbrowser.open((DIR/"analyse.html").as_uri())
+                webbrowser.open(
+                    (DIR / "analyse.html").as_uri()
+                )
                 premier = False
+
         except Exception as e:
             print("Erreur :", repr(e))
-        time.sleep(3*3600)
+
+        time.sleep(3 * 3600)
+ 
