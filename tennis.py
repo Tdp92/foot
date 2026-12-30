@@ -1,0 +1,90 @@
+"""Onglets tennis : résultats TennisMyLife (usage personnel), matchs à venir Live Tennis API."""
+import os, csv, io, json, html, unicodedata, urllib.request
+from datetime import datetime
+
+def lire_url(url, entetes={}):
+    req = urllib.request.Request(url, headers={"User-Agent": "appli-sport/1.0", **entetes})
+    with urllib.request.urlopen(req, timeout=40) as r: return r.read().decode("utf-8", "replace")
+
+def cle(nom):  # "Jannik Sinner" -> ("sinner", "j")
+    s = unicodedata.normalize("NFKD", nom).encode("ascii", "ignore").decode().lower().replace("-", " ").split()
+    return (s[-1], s[0][0]) if s else ("", "")
+
+def historique(tour):
+    an = datetime.now().year
+    fichiers = [f"{y}{s}.csv" for y in (an-2, an-1, an) for s in (("", "_challenger") if tour=="atp" else ("_wta",))]
+    fichiers += ["ongoing_tourneys.csv", "challenger_ongoing_tourneys.csv"] if tour=="atp" else ["wta_ongoing_tourneys.csv"]
+    lignes = {}
+    for f in fichiers:
+        try: texte = lire_url("https://stats.tennismylife.org/data/" + f)
+        except Exception as e: print("Fichier absent :", f, e); continue
+        for l in csv.DictReader(io.StringIO(texte)):
+            lignes[(l.get("tourney_id"), l.get("match_num"), l.get("winner_name"))] = l
+    tours = ["R128","R64","R32","R16","RR","QF","SF","BR","F"]
+    joueurs = {}
+    for l in sorted(lignes.values(), key=lambda l: (l.get("tourney_date") or "", tours.index(l["round"]) if l.get("round") in tours else 0)):
+        if "W/O" in (l.get("score") or ""): continue
+        for moi, lui, gagne in (("winner","loser",True), ("loser","winner",False)):
+            rang = lambda x: int(float(l[x+"_rank"])) if l.get(x+"_rank") else None
+            joueurs.setdefault(cle(l.get(moi+"_name") or ""), []).append(
+                {"v": gagne, "surf": (l.get("surface") or "").lower(), "rang": rang(moi), "adv": rang(lui), "nom": l.get(lui+"_name")})
+    return joueurs
+
+def profil(matchs, surface):
+    dix = matchs[-10:]
+    sur = [m for m in matchs if m["surf"] == surface][-15:]
+    rang = next((m["rang"] for m in reversed(matchs) if m["rang"]), None)
+    forme = 100*sum(m["v"] for m in dix)/len(dix)
+    terrain = 100*sum(m["v"] for m in sur)/len(sur) if len(sur) >= 3 else None
+    qualite = sum(100/(1+m["adv"]/50) for m in dix if m["v"] and m["adv"])/len(dix)
+    exploits = [m for m in dix if m["v"] and m["adv"] and rang and m["adv"] < rang]
+    meilleur = min((m for m in dix if m["v"] and m["adv"]), key=lambda m: m["adv"], default=None)
+    parts = [(forme,.4), (qualite,.25)] + ([(terrain,.35)] if terrain is not None else [])
+    return {"rang": rang, "forme": forme, "terrain": terrain, "qualite": qualite, "exploits": len(exploits),
+            "meilleur": meilleur, "serie": [m["v"] for m in dix], "indice": sum(v*p for v,p in parts)/sum(p for _,p in parts)}
+
+def carte(m, a, b, na, nb, surface):
+    e = html.escape
+    alerte = ""
+    if a["rang"] and b["rang"] and a["rang"] != b["rang"]:
+        (out, nom), fav = ((a,na), b) if a["rang"] > b["rang"] else ((b,nb), a)
+        ecart = out["indice"] - fav["indice"]
+        if ecart > 3: alerte = f"<p style='color:#e05a2b;font-weight:700'>🔥 Alerte surprise : {e(nom)} arrive en meilleure forme que son adversaire mieux classé.</p>"
+        elif ecart > -7: alerte = f"<p style='color:#d08a12;font-weight:700'>⚡ Surprise possible de {e(nom)}.</p>"
+    def bloc(nom, p):
+        f = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"])
+        mm = p["meilleur"]
+        detail = f"Meilleure victoire : {e(mm['nom'])} (n° {mm['adv']}). " if mm else "Aucune victoire récente. "
+        return (f"<div class=rang><b>{e(nom)} (n° {p['rang'] or '?'})</b><em>{p['indice']:.0f}</em><u><s style='width:{p['indice']:.0f}%'></s></u>"
+                f"<div class=f>{f}</div><small style='grid-column:1/-1'>{detail}{p['exploits']} victoire(s) contre mieux classé.</small></div>")
+    duels = ""
+    for titre, k in (("Forme %","forme"), ("Surface %","terrain"), ("Niveau battu","qualite")):
+        x, y = a[k], b[k]
+        if x is None or y is None: continue
+        h = max(x,y) or 1
+        duels += (f"<div class=duel><b>{x:.0f}</b><u><s style='width:{x/h:.0%}'></s></u><span>{titre}</span>"
+                  f"<u class=r><s style='width:{y/h:.0%}'></s></u><b>{y:.0f}</b></div>")
+    quand = (m.get("scheduled_time") or "")[:10]
+    return (f"<article><time>{quand[8:]}/{quand[5:7]} · {e(m.get('tournament') or '')} · {e(surface or 'surface inconnue')}</time>"
+            f"{alerte}{bloc(na,a)}{bloc(nb,b)}{duels}</article>")
+
+def sections():
+    """Renvoie [(titre, contenu)] pour les onglets ATP et WTA."""
+    res, k = [], os.environ.get("TENNIS_KEY")
+    for tour in ("atp", "wta"):
+        contenu = ""
+        try:
+            if not k: raise RuntimeError("Ajoute le secret TENNIS_KEY sur GitHub.")
+            url = f"https://api.livetennisapi.com/api/public/v1/matches?status=upcoming&tour={tour}&draw=singles&limit=100"
+            avenir = json.loads(lire_url(url, {"X-API-Key": k}))["data"]
+            h = historique(tour)
+            for m in sorted(avenir, key=lambda m: m.get("scheduled_time") or ""):
+                na, nb = (m["players"][p]["name"] for p in ("p1","p2"))
+                surface = (m.get("surface") or "").lower()
+                if len(h.get(cle(na), [])) >= 4 and len(h.get(cle(nb), [])) >= 4:
+                    contenu += carte(m, profil(h[cle(na)], surface), profil(h[cle(nb)], surface), na, nb, surface)
+            contenu = contenu or "<p class=vide>Aucun match à analyser pour le moment.</p>"
+        except Exception as e:
+            print("Tennis", tour, repr(e)); contenu = f"<p class=vide>Tennis indisponible : {html.escape(str(e))}</p>"
+        res.append(("Tennis " + tour.upper(), contenu))
+    return res

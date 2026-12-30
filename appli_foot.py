@@ -1,4 +1,5 @@
 """Analyse des 5 grands championnats, sans cotes ni pronostics. Données : pitchapi.dev"""
+import tennis
 import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 
@@ -110,7 +111,7 @@ def ajustements():
 
 ENTETE = """<!doctype html><html lang=fr><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><meta name=theme-color content="#0f5c3a">
-<meta http-equiv=refresh content=1800><title>Analyse foot</title>
+<meta http-equiv=refresh content=1800><title>Analyse sport</title>
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600;700&display=swap" rel=stylesheet>
 <style>
 :root{color-scheme:light dark;--fond:#eef3ef;--carte:#fff;--texte:#10231a;--doux:#5d7066;--a:#0f8a50;--n:#b9c4be;--b:#2558c7}
@@ -140,7 +141,7 @@ u{display:flex;height:8px;background:#8883;border-radius:4px;text-decoration:non
 .rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}.rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
 </style>"""
 SCRIPT = """<script>
-function voir(i){for(let k=0;k<5;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
+function voir(i){for(let k=0;k<7;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
 if(s){s.hidden=k!=i;o.className=k==i?'on':''}}history.replaceState(null,'','#'+i)}
 voir(+location.hash.slice(1)||0)</script>"""
 
@@ -219,8 +220,11 @@ def actualiser():
         i = list(LIGUES.values()).index(nom)
         onglets += f"<button onclick='voir({i})' id=o{i}>{nom}</button>"
         corps += f"<section id=s{i}>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
-    fiab = f"Bon résultat trouvé {bons/total:.0%} du temps ({total} matchs testés)" if total else ""
-    page = (ENTETE + f"<header><h1>Analyse foot</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
+    for i,(titre,contenu) in enumerate(tennis.sections(), 5):
+        onglets += f"<button onclick='voir({i})' id=o{i}>{titre}</button>"
+        corps += f"<section id=s{i}>{contenu}</section>"
+    fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps ({total} matchs testés)" if total else ""
+    page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
             f"<nav>{onglets}</nav><main>{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
 
