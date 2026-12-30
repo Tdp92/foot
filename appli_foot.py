@@ -388,13 +388,265 @@ def page_synthese(victoires, buts, risques, fav_tennis, surprise_tennis):
 def trouver_ligues_ordonnees():
     ids = trouver_ligues()
     return [(nom, ids[nom]) for nom in LIGUES.values() if nom in ids]
+# ============================================================
+# ENRICHISSEMENT FOOTBALL : ESPN + DONNEES EXISTANTES PITCHAPI
+# Classements, bilans domicile/extérieur et indisponibilités
+# ============================================================
 
+ESPN_LIGUES = {
+    "Premier League": "eng.1",
+    "Ligue 1": "fra.1",
+    "Liga": "esp.1",
+    "Bundesliga": "ger.1",
+    "Serie A": "ita.1",
+}
+
+DONNEES_ESPN = {}
+
+
+def espn_requete(url):
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception as e:
+        print("ESPN indisponible :", e)
+        return {}
+
+
+def espn_norm(nom):
+    return norm(nom).replace("footballclub", "").replace("fc", "")
+
+
+def espn_extraire_lignes(objet):
+    """Parcourt les structures imbriquées des classements ESPN."""
+    lignes = []
+
+    if isinstance(objet, dict):
+        if "team" in objet and isinstance(objet.get("stats"), list):
+            stats = {}
+            for s in objet["stats"]:
+                if isinstance(s, dict):
+                    stats[s.get("name", "")] = s.get("value")
+
+            equipe = objet.get("team", {})
+            lignes.append({
+                "nom": equipe.get("displayName", ""),
+                "rang": objet.get("playoffSeed") or objet.get("rank"),
+                "stats": stats
+            })
+
+        for valeur in objet.values():
+            lignes.extend(espn_extraire_lignes(valeur))
+
+    elif isinstance(objet, list):
+        for valeur in objet:
+            lignes.extend(espn_extraire_lignes(valeur))
+
+    return lignes
+
+
+def espn_nombre(stats, *cles):
+    for cle in cles:
+        valeur = stats.get(cle)
+        if valeur is not None:
+            try:
+                return float(valeur)
+            except (TypeError, ValueError):
+                pass
+    return 0.0
+
+
+def charger_espn(ligue):
+    code = ESPN_LIGUES.get(ligue)
+    if not code:
+        return {}
+
+    maintenant = time.time()
+    cache_path = DIR / "cache_espn.json"
+
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        cache = {}
+
+    if code in cache:
+        if maintenant - cache[code].get("timestamp", 0) < 21600:
+            DONNEES_ESPN[ligue] = cache[code]["data"]
+            return cache[code]["data"]
+
+    url_classement = (
+        "https://site.api.espn.com/apis/v2/sports/soccer/"
+        + code + "/standings"
+    )
+
+    url_absences = (
+        "https://site.api.espn.com/apis/site/v2/sports/soccer/"
+        + code + "/injuries"
+    )
+
+    classement_json = espn_requete(url_classement)
+    absences_json = espn_requete(url_absences)
+
+    lignes = espn_extraire_lignes(classement_json)
+
+    equipes = {}
+
+    for ligne in lignes:
+        nom = ligne["nom"]
+        if not nom:
+            continue
+
+        s = ligne["stats"]
+
+        equipes[espn_norm(nom)] = {
+            "nom": nom,
+            "rang": ligne["rang"],
+            "points": espn_nombre(s, "points"),
+            "joues": espn_nombre(s, "gamesPlayed"),
+            "victoires": espn_nombre(s, "wins"),
+            "nuls": espn_nombre(s, "ties", "draws"),
+            "defaites": espn_nombre(s, "losses"),
+            "buts_pour": espn_nombre(s, "pointsFor", "goalsFor"),
+            "buts_contre": espn_nombre(s, "pointsAgainst", "goalsAgainst"),
+            "forme": s.get("streak", ""),
+        }
+
+    # Récupération des indisponibilités publiées par ESPN
+    absences = {}
+
+    def parcourir_absences(obj):
+        if isinstance(obj, dict):
+            nom_equipe = (
+                obj.get("displayName")
+                or obj.get("team", {}).get("displayName")
+                if isinstance(obj.get("team"), dict)
+                else obj.get("displayName")
+            )
+
+            if nom_equipe:
+                cle = espn_norm(nom_equipe)
+                absences.setdefault(cle, [])
+
+            athlete = obj.get("athlete")
+            if isinstance(athlete, dict):
+                nom_joueur = athlete.get("displayName", "")
+                statut = (
+                    obj.get("status", {}).get("type", {}).get("description")
+                    if isinstance(obj.get("status"), dict)
+                    else obj.get("status", "")
+                )
+
+                if nom_joueur:
+                    for cle in absences:
+                        absences[cle].append({
+                            "joueur": nom_joueur,
+                            "statut": str(statut or "Indisponibilité signalée")
+                        })
+
+            for valeur in obj.values():
+                parcourir_absences(valeur)
+
+        elif isinstance(obj, list):
+            for valeur in obj:
+                parcourir_absences(valeur)
+
+    parcourir_absences(absences_json)
+
+    resultat = {
+        "classement": equipes,
+        "absences": absences,
+        "source": "ESPN"
+    }
+
+    cache[code] = {
+        "timestamp": maintenant,
+        "data": resultat
+    }
+
+    try:
+        cache_path.write_text(
+            json.dumps(cache, ensure_ascii=False),
+            encoding="utf-8"
+        )
+    except Exception:
+        pass
+
+    DONNEES_ESPN[ligue] = resultat
+    print(
+        f"ESPN : {len(equipes)} équipes récupérées pour {ligue}"
+    )
+
+    return resultat
+
+
+def espn_trouver_equipe(donnees, nom):
+    equipes = donnees.get("classement", {})
+    cle = espn_norm(nom)
+
+    if cle in equipes:
+        return equipes[cle]
+
+    correspondances = [
+        v for k, v in equipes.items()
+        if cle and (cle in k or k in cle)
+    ]
+
+    if len(correspondances) == 1:
+        return correspondances[0]
+
+    return None
+
+
+def espn_enrichir_rangs(ligue, rangs):
+    donnees = DONNEES_ESPN.get(ligue, {})
+    equipes = donnees.get("classement", {})
+
+    resultat = dict(rangs)
+
+    for nom in rangs:
+        info = espn_trouver_equipe(donnees, nom)
+
+        if info and info.get("rang"):
+            try:
+                resultat[nom] = int(info["rang"])
+            except (TypeError, ValueError):
+                pass
+
+    return resultat
+
+
+def espn_infos_match(ligue, domicile, exterieur):
+    donnees = DONNEES_ESPN.get(ligue, {})
+
+    dom = espn_trouver_equipe(donnees, domicile)
+    ext = espn_trouver_equipe(donnees, exterieur)
+
+    return {
+        "domicile": dom,
+        "exterieur": ext,
+        "absences_domicile": donnees.get(
+            "absences", {}
+        ).get(espn_norm(domicile), []),
+        "absences_exterieur": donnees.get(
+            "absences", {}
+        ).get(espn_norm(exterieur), []),
+    }
+
+
+# ============================================================
+# FIN DU MODULE ESPN
+# ============================================================
 def actualiser():
     cache = json.loads(lire("cache.json", "{}"))
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
+              donnees_espn = charger_espn(nom)
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
         hist, lignes = {}, ""
@@ -409,7 +661,7 @@ def actualiser():
             joue = m.get("status") == "finished" and m.get("score_home") is not None
             if pret:
                 pa, pb = profil(hist[h["name"]]), profil(hist[a["name"]])
-                rangs = classer(hist)
+                rangs = espn_enrichir_rangs(nom, classer(hist)) 
                 c = contexte(hist, rangs, h["name"], a["name"], quand)
             if joue:
                 buts = [m["score_home"], m["score_away"]]
