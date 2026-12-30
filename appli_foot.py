@@ -635,9 +635,9 @@ def espn_infos_match(ligue, domicile, exterieur):
             "absences", {}
         ).get(espn_norm(exterieur), []),
     }
-            if joue:
+        if joue:
                 buts = [m["score_home"], m["score_away"]]
-                if pret:
+        if pret:
                     p, _, b = estimer(pa, pb, c)
                     bons_buts += (b["plus"] >= .5) == (sum(buts) > 2)
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
@@ -648,9 +648,9 @@ def espn_infos_match(ligue, domicile, exterieur):
                 hist.setdefault(h["name"], []).append((x,0))
                 hist.setdefault(a["name"], []).append((x,1))
             elif pret and quand:
-                d = datetime.fromisoformat(quand.replace("Z","+00:00"))
-                if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
-                if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
+                d = datetime.fromisoformat(quand.replace("Z","+00:00")
+        if not d.tzinfo: d = d.replace(tzinfo=timezone.utc)
+        if maintenant - timedelta(hours=3) < d < maintenant + timedelta(days=10):
                     nh, na = h["name"], a["name"]
                     p, s, b = estimer(pa, pb, c, adj.get(norm(nh),0), adj.get(norm(na),0))
                     local = d.astimezone()
@@ -659,12 +659,12 @@ def espn_infos_match(ligue, domicile, exterieur):
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
                     k = 0 if p[0] > p[2] else 2
-                    if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
+        if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
                     choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
                                  ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
-                    if choix[1] >= .60: coup(paris_buts, *choix)
+        if choix[1] >= .60: coup(paris_buts, *choix)
                     nom_out, outsider, favori = (na, pb, pa) if k==0 else (nh, pa, pb)
-                    if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
+        if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
                         coup(risques, f"{nom_out} gagne ou nul", 1-p[k])
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
         onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{logo(nom,20)} {nom}</button>"
