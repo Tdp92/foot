@@ -4,8 +4,10 @@ import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.e
 from datetime import datetime, timedelta, timezone
 
 DIR = pathlib.Path(__file__).resolve().parent
-LIGUES = {("premierleague","eng"):"Premier League", ("laliga","sp"):"Liga", ("seriea","ita"):"Serie A",
-          ("bundesliga","ger"):"Bundesliga", ("ligue1","fr"):"Ligue 1"}
+# Ordre volontaire des championnats dans les onglets et dans l'analyse :
+# Premier League, Ligue 1, Liga, Serie A, Bundesliga.
+LIGUES = {("premierleague","eng"):"Premier League", ("ligue1","fr"):"Ligue 1",
+          ("laliga","sp"):"Liga", ("seriea","ita"):"Serie A", ("bundesliga","ger"):"Bundesliga"}
 
 def lire(nom, defaut=""):
     f = DIR / nom
@@ -140,6 +142,13 @@ summary{padding:10px 0 4px;font-weight:600;cursor:pointer}
 .duel u s{background:var(--a)}.duel u.r{justify-content:flex-end}.duel u.r s{background:var(--b)}
 .rang{display:grid;grid-template-columns:1fr auto;gap:3px;margin:12px 0}.rang u{grid-column:1/-1}
 .rang em{font-weight:600;font-style:normal}.rang small{color:var(--doux)}
+.historique-equipe{grid-column:1/-1;margin-top:3px}
+.historique-equipe summary{font-size:13px;color:var(--a);padding:5px 0}
+.liste-derniers{display:grid;gap:5px;padding:4px 0 2px}
+.dernier-match{display:grid;grid-template-columns:22px 1fr auto;gap:8px;align-items:center;font-size:13px}
+.dernier-match i{width:19px;height:19px;border-radius:4px;color:#fff;text-align:center;font:700 11px/19px Barlow,sans-serif;font-style:normal}
+.dernier-match span{color:var(--doux)}
+.dernier-match b{font-variant-numeric:tabular-nums}
 .synthese h2{font:700 25px "Barlow Condensed",sans-serif;margin:8px 0}
 .synthese h3{font:700 20px "Barlow Condensed",sans-serif;margin:4px 0 12px}
 .synthese .rang{padding:9px 0;border-bottom:1px solid #8883}
@@ -185,10 +194,24 @@ def classement(hist):
     equipes = sorted(((n, profil(h)) for n,h in hist.items() if len(h)>=4), key=lambda x: -x[1]["indice"])
     for rang,(n,p) in enumerate(equipes, 1):
         occ = "–" if p["occ"] is None else f"{p['occ']:.1f}"
-        lignes += (f"<div class=rang><b>{rang}. {html.escape(n)}</b><em>{p['indice']}</em>"
+        cinq = hist[n][-5:]
+        derniers = ""
+        for match, cote in reversed(cinq):
+            buts_equipe = match["buts"][cote]
+            buts_adv = match["buts"][1-cote]
+            adversaire = match["away"] if cote == 0 else match["home"]
+            resultat = "V" if buts_equipe > buts_adv else "N" if buts_equipe == buts_adv else "D"
+            classe = "V" if resultat == "V" else "N" if resultat == "N" else "D"
+            lieu = "dom." if cote == 0 else "ext."
+            derniers += (f"<div class='dernier-match'><i class='{classe}'>{resultat}</i>"
+                         f"<span>{lieu} vs {html.escape(adversaire)}</span>"
+                         f"<b>{buts_equipe}–{buts_adv}</b></div>")
+        detail = (f"<details class='historique-equipe'><summary>Voir les 5 derniers matchs</summary>"
+                  f"<div class='liste-derniers'>{derniers}</div></details>")
+        lignes += (f"<div class='rang'><b>{rang}. {html.escape(n)}</b><em>{p['indice']}</em>"
                    f"<u><s style='width:{p['indice']}%;background:{niveau(p['indice'])[1]}'></s></u>"
-                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small></div>")
-    return f"<article><details><summary>Classement de forme</summary>{lignes}</details></article>" if lignes else ""
+                   f"<small>{occ} grosses occasions, {p['bp']:.1f} buts par match</small>{detail}</div>")
+    return f"<article><details open><summary>Classement des clubs en forme</summary>{lignes}</details></article>" if lignes else ""
 
 def bloc_synthese(titre, elements, vide):
     s = f"<article class='synthese'><h3>{titre}</h3>"
@@ -233,7 +256,8 @@ def actualiser():
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
                     bons += p.index(max(p)) == reel
                     total += 1
-                x = {"buts": buts, "s": stats(m["id"], cache)}
+                x = {"buts": buts, "s": stats(m["id"], cache),
+                     "home": h["name"], "away": a["name"]}
                 hist.setdefault(h["name"], []).append((x,0))
                 hist.setdefault(a["name"], []).append((x,1))
             elif pret and quand:
