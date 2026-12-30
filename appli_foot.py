@@ -635,35 +635,6 @@ def espn_infos_match(ligue, domicile, exterieur):
             "absences", {}
         ).get(espn_norm(exterieur), []),
     }
-
-
-# ============================================================
-# FIN DU MODULE ESPN
-# ============================================================
-def actualiser():
-    cache = json.loads(lire("cache.json", "{}"))
-    adj, maintenant = ajustements(), datetime.now(timezone.utc)
-    corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
-    victoires, paris_buts, risques = [], [], []
-    for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
-    donnees_espn = charger_espn(nom)
-    print("Analyse :", nom)
-        print("Analyse :", nom)
-        matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
-        hist, lignes = {}, ""
-        for m in sorted(matchs, key=lambda m: m.get("time_utc") or m.get("date") or ""):
-            quand = m.get("time_utc") or m.get("date") or ""
-            h, a = m["home_team"], m["away_team"]
-            for t in (h, a):
-                if t.get("image_url"): LOGOS[t["name"]] = t["image_url"]
-            ligue = m.get("league") or {}
-            if not LOGOS.get(nom): LOGOS[nom] = ligue.get("image_url")
-            pret = len(hist.get(h["name"], [])) >= 4 and len(hist.get(a["name"], [])) >= 4
-            joue = m.get("status") == "finished" and m.get("score_home") is not None
-            if pret:
-                pa, pb = profil(hist[h["name"]]), profil(hist[a["name"]])
-                rangs = espn_enrichir_rangs(nom, classer(hist)) 
-                c = contexte(hist, rangs, h["name"], a["name"], quand)
             if joue:
                 buts = [m["score_home"], m["score_away"]]
                 if pret:
