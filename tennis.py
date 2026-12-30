@@ -2,11 +2,17 @@
 import os, csv, io, json, html, unicodedata, urllib.request
 from datetime import datetime
 
-def lire_url(url, entetes={}):
-    req = urllib.request.Request(url, headers={"User-Agent": "appli-sport/1.0", **entetes})
-    with urllib.request.urlopen(req, timeout=40) as r: return r.read().decode("utf-8", "replace")
+# Ces listes sont remplies à chaque appel de sections(), puis lues par appli_foot.py.
+FAVORIS = []
+SURPRISES = []
 
-def cle(nom):  # "Jannik Sinner" -> ("sinner", "j")
+def lire_url(url, entetes=None):
+    entetes = entetes or {}
+    req = urllib.request.Request(url, headers={"User-Agent": "appli-sport/1.0", **entetes})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        return r.read().decode("utf-8", "replace")
+
+def cle(nom):
     s = unicodedata.normalize("NFKD", nom).encode("ascii", "ignore").decode().lower().replace("-", " ").split()
     return (s[-1], s[0][0]) if s else ("", "")
 
@@ -16,14 +22,18 @@ def historique(tour):
     fichiers += ["ongoing_tourneys.csv", "challenger_ongoing_tourneys.csv"] if tour=="atp" else ["wta_ongoing_tourneys.csv"]
     lignes = {}
     for f in fichiers:
-        try: texte = lire_url("https://stats.tennismylife.org/data/" + f)
-        except Exception as e: print("Fichier absent :", f, e); continue
+        try:
+            texte = lire_url("https://stats.tennismylife.org/data/" + f)
+        except Exception as e:
+            print("Fichier absent :", f, e)
+            continue
         for l in csv.DictReader(io.StringIO(texte)):
             lignes[(l.get("tourney_id"), l.get("match_num"), l.get("winner_name"))] = l
     tours = ["R128","R64","R32","R16","RR","QF","SF","BR","F"]
     joueurs = {}
     for l in sorted(lignes.values(), key=lambda l: (l.get("tourney_date") or "", tours.index(l["round"]) if l.get("round") in tours else 0)):
-        if "W/O" in (l.get("score") or ""): continue
+        if "W/O" in (l.get("score") or ""):
+            continue
         for moi, lui, gagne in (("winner","loser",True), ("loser","winner",False)):
             rang = lambda x: int(float(l[x+"_rank"])) if l.get(x+"_rank") else None
             joueurs.setdefault(cle(l.get(moi+"_name") or ""), []).append(
@@ -49,8 +59,10 @@ def carte(m, a, b, na, nb, surface):
     if a["rang"] and b["rang"] and a["rang"] != b["rang"]:
         (out, nom), fav = ((a,na), b) if a["rang"] > b["rang"] else ((b,nb), a)
         ecart = out["indice"] - fav["indice"]
-        if ecart > 3: alerte = f"<p style='color:#e05a2b;font-weight:700'>🔥 Alerte surprise : {e(nom)} arrive en meilleure forme que son adversaire mieux classé.</p>"
-        elif ecart > -7: alerte = f"<p style='color:#d08a12;font-weight:700'>⚡ Surprise possible de {e(nom)}.</p>"
+        if ecart > 3:
+            alerte = f"<p style='color:#e05a2b;font-weight:700'>🔥 Alerte surprise : {e(nom)} arrive en meilleure forme que son adversaire mieux classé.</p>"
+        elif ecart > -7:
+            alerte = f"<p style='color:#d08a12;font-weight:700'>⚡ Surprise possible de {e(nom)}.</p>"
     def bloc(nom, p):
         f = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"])
         mm = p["meilleur"]
@@ -60,7 +72,8 @@ def carte(m, a, b, na, nb, surface):
     duels = ""
     for titre, k in (("Forme %","forme"), ("Surface %","terrain"), ("Niveau battu","qualite")):
         x, y = a[k], b[k]
-        if x is None or y is None: continue
+        if x is None or y is None:
+            continue
         h = max(x,y) or 1
         duels += (f"<div class=duel><b>{x:.0f}</b><u><s style='width:{x/h:.0%}'></s></u><span>{titre}</span>"
                   f"<u class=r><s style='width:{y/h:.0%}'></s></u><b>{y:.0f}</b></div>")
@@ -69,22 +82,46 @@ def carte(m, a, b, na, nb, surface):
             f"{alerte}{bloc(na,a)}{bloc(nb,b)}{duels}</article>")
 
 def sections():
-    """Renvoie [(titre, contenu)] pour les onglets ATP et WTA."""
+    """Renvoie les onglets ATP/WTA et alimente les classements de la vue globale."""
+    global FAVORIS, SURPRISES
+    FAVORIS, SURPRISES = [], []
     res, k = [], os.environ.get("TENNIS_KEY")
     for tour in ("atp", "wta"):
         contenu = ""
         try:
-            if not k: raise RuntimeError("Ajoute le secret TENNIS_KEY sur GitHub.")
+            if not k:
+                raise RuntimeError("Ajoute le secret TENNIS_KEY sur GitHub.")
             url = f"https://api.livetennisapi.com/api/public/v1/matches?status=upcoming&tour={tour}&draw=singles&limit=100"
             avenir = json.loads(lire_url(url, {"X-API-Key": k}))["data"]
             h = historique(tour)
             for m in sorted(avenir, key=lambda m: m.get("scheduled_time") or ""):
                 na, nb = (m["players"][p]["name"] for p in ("p1","p2"))
                 surface = (m.get("surface") or "").lower()
-                if len(h.get(cle(na), [])) >= 4 and len(h.get(cle(nb), [])) >= 4:
-                    contenu += carte(m, profil(h[cle(na)], surface), profil(h[cle(nb)], surface), na, nb, surface)
-            contenu = contenu or "<p class=vide>Aucun match à analyser pour le moment.</p>"
+                if len(h.get(cle(na), [])) < 4 or len(h.get(cle(nb), [])) < 4:
+                    continue
+                pa, pb = profil(h[cle(na)], surface), profil(h[cle(nb)], surface)
+                contenu += carte(m, pa, pb, na, nb, surface)
+                date = (m.get("scheduled_time") or "")[:10]
+                tournoi = m.get("tournament") or tour.upper()
+                label = f"{na} – {nb} ({tournoi})"
+                # Favori selon le classement, pondéré par l'indice de forme.
+                if pa["rang"] and pb["rang"] and pa["rang"] != pb["rang"]:
+                    fav, outsider = (pa, pb) if pa["rang"] < pb["rang"] else (pb, pa)
+                    nom_fav = na if fav is pa else nb
+                    nom_out = nb if fav is pa else na
+                    diff_rang = abs(pa["rang"] - pb["rang"])
+                    ecart_indice = fav["indice"] - outsider["indice"]
+                    if ecart_indice >= 8:
+                        confiance = min(95, int(60 + ecart_indice * 0.8 + min(diff_rang,100)/10))
+                        FAVORIS.append({"match": label, "score": f"{confiance}%", "raison": f"{nom_fav} est mieux classé et possède un indice supérieur de {ecart_indice:.0f} points."})
+                    # Outsider : classement inférieur mais dynamique statistique meilleure.
+                    ecart_surprise = outsider["indice"] - fav["indice"]
+                    if ecart_surprise >= 3:
+                        score = min(95, int(55 + ecart_surprise * 1.5))
+                        SURPRISES.append({"match": label, "score": f"{score}/100", "raison": f"{nom_out} est moins bien classé mais son indice récent est supérieur de {ecart_surprise:.0f} points."})
         except Exception as e:
-            print("Tennis", tour, repr(e)); contenu = f"<p class=vide>Tennis indisponible : {html.escape(str(e))}</p>"
+            print("Tennis", tour, repr(e))
+            contenu = f"<p class=vide>Tennis indisponible : {html.escape(str(e))}</p>"
+        contenu = contenu or "<p class=vide>Aucun match à analyser pour le moment.</p>"
         res.append(("Tennis " + tour.upper(), contenu))
     return res
