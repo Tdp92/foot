@@ -76,9 +76,37 @@ def stats(mid, cache):
     if out: cache[mid] = out
     return out
 
+def ajouter_xg(mid, ids, s, cache):
+    """Buts attendus (xG) : somme des tirs de chaque équipe, gardée en cache."""
+    if "xg" in s or not all(ids): return s
+    try: d = api(f"/matches/{mid}/shots")
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+        print("xG indisponible :", mid, e)
+        return s
+    tirs = {t.get("id", id(t)): t for p in d.get("periods", []) for t in p.get("shots", [])}
+    xg = [sum(t.get("expected_goals") or 0 for t in tirs.values() if t.get("team_id")==x) for x in ids]
+    if sum(xg) > 0:
+        s["xg"] = [round(v,2) for v in xg]
+        cache[mid] = s
+    return s
+
+def suivi_bilan(suivi):
+    """Compare la confiance annoncée aux résultats réels."""
+    finis = [v for v in suivi.values() if v.get("ok") is not None]
+    attente = len(suivi) - len(finis)
+    lignes = ""
+    for titre, bas, haut in (("Confiance forte (60 % et +)",.60,2), ("Moyenne (45 à 59 %)",.45,.60), ("Faible (moins de 45 %)",0,.45)):
+        g = [v for v in finis if bas <= v["conf"] < haut]
+        if g:
+            lignes += (f"<p><b>{titre}</b> : {sum(v['ok'] for v in g)}/{len(g)} réussis, soit {sum(v['ok'] for v in g)/len(g):.0%}"
+                       f" (annoncé {sum(v['conf'] for v in g)/len(g):.0%})</p>")
+    return (f"<article><details><summary>📈 Suivi de mes pronostics</summary>{lignes or '<p>Pas encore de résultat.</p>'}"
+            f"<p class=tag>{attente} match(s) en attente</p></details></article>")
+
 def danger(m, i):
     """Niveau offensif d'un match, en 'équivalent buts'."""
     s, buts = m["s"], m["buts"][i]
+    if "xg" in s: return .65*s["xg"][i] + .35*buts
     parts = [(buts, .35)]
     for k, coef, poids in (("occ",.5,.30), ("cadres",.3,.20), ("tirs",.11,.15)):
         if k in s: parts.append((s[k][i]*coef, poids))
@@ -522,6 +550,7 @@ def espn_infos_match(ligue, domicile, exterieur):
 
 def actualiser():
     cache = json.loads(lire("cache.json", "{}"))
+    suivi = json.loads(lire("suivi.json", "{}"))
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
@@ -544,6 +573,10 @@ def actualiser():
                 rangs = espn_enrichir_rangs(nom, classer(hist))
                 c = contexte(hist, rangs, h["name"], a["name"], quand)
             if joue:
+                v = suivi.get(str(m["id"]))
+                if v and v.get("ok") is None:
+                    v["ok"] = v["choix"] == (0 if m["score_home"]>m["score_away"] else 1 if m["score_home"]==m["score_away"] else 2)
+
                 buts = [m["score_home"], m["score_away"]]
                 if pret:
                     p, _, b = estimer(pa, pb, c)
@@ -551,7 +584,7 @@ def actualiser():
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
                     bons += p.index(max(p)) == reel
                     total += 1
-                x = {"buts": buts, "s": stats(m["id"], cache), "date": quand,
+                x = {"buts": buts, "s": ajouter_xg(m["id"], (h.get("id"), a.get("id")), stats(m["id"], cache), cache), "date": quand,
                      "home": h["name"], "away": a["name"]}
                 hist.setdefault(h["name"], []).append((x,0))
                 hist.setdefault(a["name"], []).append((x,1))
@@ -567,6 +600,8 @@ def actualiser():
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
                     k = 0 if p[0] > p[2] else 2
+                    if d > maintenant:  # pronostic figé au coup d'envoi
+                        suivi[str(m["id"])] = {"match": label, "choix": k, "conf": round(p[k],3), "ok": None}
                     if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
                     choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
                                  ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
@@ -589,10 +624,11 @@ def actualiser():
         l.sort(key=lambda x: x["v"], reverse=True)
     fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
     surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    (DIR/"suivi.json").write_text(json.dumps(suivi, ensure_ascii=False), encoding="utf-8")
     synthese = page_synthese(victoires, paris_buts, risques, fav_tennis, surprise_tennis)
     fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps  · plus/moins de 2,5 buts : {bons_buts/total:.0%} ({total} matchs testés)" if total else ""
     page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
-            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese}{corps}</main>" + SCRIPT)
+            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese.replace("</section>", suivi_bilan(suivi)+"</section>")}{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
 
 if __name__ == "__main__":
