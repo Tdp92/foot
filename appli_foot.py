@@ -177,18 +177,25 @@ def bloc_duels(dom, ext, duels):
     return (f"<details class=repli><summary>Face-à-face : {html.escape(dom)} {v}V {n}N {len(duels)-v-n}D</summary>"
             f"<p class=tag>{len(duels)} derniers duels · {buts:.1f} buts par match</p>{lignes}</details>")
 
-def suivi_bilan(suivi):
-    """Compare la confiance annoncée aux résultats réels."""
-    finis = [v for v in suivi.values() if v.get("ok") is not None]
-    attente = len(suivi) - len(finis)
-    lignes = ""
-    for titre, bas, haut in (("Confiance forte (60 % et +)",.60,2), ("Moyenne (45 à 59 %)",.45,.60), ("Faible (moins de 45 %)",0,.45)):
-        g = [v for v in finis if bas <= v["conf"] < haut]
-        if g:
-            lignes += (f"<p><b>{titre}</b> : {sum(v['ok'] for v in g)}/{len(g)} réussis, soit {sum(v['ok'] for v in g)/len(g):.0%}"
-                       f" (annoncé {sum(v['conf'] for v in g)/len(g):.0%})</p>")
-    return (f"<article><details><summary>📈 Suivi de mes pronostics</summary>{lignes or '<p>Pas encore de résultat.</p>'}"
-            f"<p class=tag>{attente} match(s) en attente</p></details></article>")
+def bloc_stats(titre, entrees, paliers, note=""):
+    """Réussite réelle des pronostics enregistrés avant les matchs."""
+    finis = [v for v in entrees if v.get("ok") is not None]
+    corps = "<p>Pas encore de résultat.</p>"
+    if finis:
+        bons = sum(v["ok"] for v in finis)
+        corps = (f"<div class=score-stats><strong>{bons/len(finis):.0%}</strong><span>{bons} réussis sur {len(finis)}</span></div>")
+        haut = 2
+        for nom, bas in paliers:
+            g = [v for v in finis if bas <= v["conf"] < haut]
+            haut = bas
+            if g:
+                n = sum(v["ok"] for v in g)
+                corps += (f"<div class=rang><b>{nom}</b><em>{n}/{len(g)}</em><u class=jauge><s style='width:{n/len(g):.0%}'></s></u>"
+                          f"<small>{n/len(g):.0%} réussis, {sum(v['conf'] for v in g)/len(g):.0%} annoncés</small></div>")
+        lignes = "".join(f"<p class=duel-ligne>{'✅' if v['ok'] else '❌'} {html.escape(v['match'])}</p>" for v in finis[::-1][:15])
+        corps += f"<details class=repli><summary>Derniers pronostics</summary>{lignes}</details>"
+    return (f"<article class=synthese><h3>{titre}</h3>{corps}"
+            f"<p class=tag>{len(entrees)-len(finis)} en attente</p>{note}</article>")
 
 def danger(m, i):
     """Niveau offensif d'un match, en 'équivalent buts'."""
@@ -388,6 +395,8 @@ header{position:relative;overflow:hidden}header::after{content:"⚽";position:ab
 .cinq{display:flex;gap:3px;margin-top:4px}.cinq i{flex:1;min-width:0;background:#8882;border-radius:5px;font-size:11px;font-style:normal;text-align:center;padding:2px 0}
 .duel-ligne{margin:6px 0;font-size:14px}
 .club{margin:10px 0 0}
+.score-stats{display:flex;align-items:baseline;gap:10px}.score-stats strong{font:700 48px "Barlow Condensed",sans-serif;color:var(--a)}
+.jauge{display:block;height:8px;border-radius:4px;background:#8883;overflow:hidden;text-decoration:none}.jauge s{display:block;height:100%;background:var(--a)}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<20;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -711,7 +720,7 @@ def actualiser():
     onglets += "<button onclick='voir(8)' id=o8>⚽ Buteurs</button>"
     corps += f"<section id=s8><p class=tag>5 derniers matchs de championnat de chaque club, du plus ancien au plus récent.</p>{buteurs}</section>"
 
-    tennis_sections = tennis.sections()
+    tennis_sections = tennis.sections(suivi)
     fav_tennis = getattr(tennis, "FAVORIS", [])
     surprise_tennis = getattr(tennis, "SURPRISES", [])
     for i,(titre,contenu) in enumerate(tennis_sections, 6):
@@ -722,11 +731,19 @@ def actualiser():
         l.sort(key=lambda x: x["v"], reverse=True)
     fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
     surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    onglets += "<button onclick='voir(9)' id=o9>📊 Mes stats</button>"
+    backtest = f"<p class=tag>Test sur les matchs passés : {bons/total:.0%} de bons résultats sur {total} matchs.</p>" if total else ""
+    corps += ("<section id=s9><h2 class=ligue>📊 Mes stats</h2>"
+              + bloc_stats("⚽ Football", [v for v in suivi.values() if v.get("sport")!="tennis"],
+                           (("Confiance forte",.60),("Moyenne",.45),("Faible",0)), backtest)
+              + bloc_stats("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"],
+                           (("Net favori",.68),("Avantage",.58),("Léger avantage",0)))
+              + "</section>")
     (DIR/"suivi.json").write_text(json.dumps(suivi, ensure_ascii=False), encoding="utf-8")
     synthese = page_synthese(victoires, paris_buts, risques, fav_tennis, surprise_tennis)
     fiab = f"Foot : bon résultat trouvé {bons/total:.0%} du temps  · plus/moins de 2,5 buts : {bons_buts/total:.0%} ({total} matchs testés)" if total else ""
     page = (ENTETE + f"<header><h1>Analyse sport</h1><p>Actualisé le {datetime.now():%d/%m à %H:%M}<br>{fiab}</p></header>"
-            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese.replace("</section>", suivi_bilan(suivi)+"</section>")}{corps}</main>" + SCRIPT)
+            f"<nav><button onclick='voir(0)' id=o0>Vue globale</button>{onglets}</nav><main>{synthese}{corps}</main>" + SCRIPT)
     (DIR/"analyse.html").write_text(page, encoding="utf-8")
 
 if __name__ == "__main__":

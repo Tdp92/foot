@@ -1,6 +1,6 @@
 """Onglets tennis : résultats TennisMyLife (usage personnel), matchs à venir Live Tennis API."""
 import os, csv, io, json, html, time, math, unicodedata, urllib.request, urllib.parse
-from datetime import datetime
+from datetime import datetime, date as Date, timedelta, timezone
 
 # Ces listes sont remplies à chaque appel de sections(), puis lues par appli_foot.py.
 FAVORIS = []
@@ -156,7 +156,19 @@ def carte(m, a, b, na, nb, surface, duels_directs):
             f"<details class=repli><summary>Comparatif</summary>{duels}</details>"
             f"<details class=repli><summary>10 derniers matchs et exploits</summary>{exploits(na,a)}{exploits(nb,b)}</details></article>")
 
-def sections():
+def verifier(suivi, h, tour):
+    """Note réussi ou raté les pronostics dont le résultat est publié."""
+    for v in suivi.values():
+        if v.get("sport") != "tennis" or v["tour"] != tour or v.get("ok") is not None:
+            continue
+        # la date du fichier est celle du début du tournoi
+        debut = (Date.fromisoformat(v["date"]) - timedelta(days=16)).strftime("%Y%m%d")
+        for m in h.get(cle(v["a"]), []):
+            if cle(m["nom"] or "") == cle(v["b"]) and m["date"] >= debut:
+                v["ok"] = m["v"] == v["choix_a"]
+                break
+
+def sections(suivi=None):
     """Renvoie les onglets ATP/WTA et alimente les classements de la vue globale."""
     global FAVORIS, SURPRISES
     FAVORIS, SURPRISES = [], []
@@ -169,6 +181,8 @@ def sections():
             url = f"https://api.livetennisapi.com/api/public/v1/matches?status=upcoming&tour={tour}&draw=singles&limit=100"
             avenir = json.loads(lire_url(url, {"X-API-Key": k}))["data"]
             h = historique(tour)
+            if suivi is not None:
+                verifier(suivi, h, tour)
             for m in sorted(avenir, key=lambda m: m.get("scheduled_time") or ""):
                 na, nb = (m["players"][p]["name"] for p in ("p1","p2"))
                 surface = (m.get("surface") or "").lower()
@@ -180,6 +194,11 @@ def sections():
                 tournoi = m.get("tournament") or tour.upper()
                 label = f"{na} – {nb} ({tournoi})"
                 premier, conf = avis(pa, pb)
+                heure = m.get("scheduled_time") or ""
+                # pronostic enregistré avant le match seulement
+                if suivi is not None and date and suivi.get(f"t:{tour}:{date[:7]}:{tournoi}:{na}:{nb}", {}).get("ok") is None and heure[:16] > datetime.now(timezone.utc).isoformat()[:16]:
+                    suivi[f"t:{tour}:{date[:7]}:{tournoi}:{na}:{nb}"] = {"sport":"tennis", "tour":tour, "a":na, "b":nb, "date":date,
+                        "choix_a":premier, "conf":conf/100, "match":f"{na if premier else nb} gagne · {label}", "ok":None}
                 if conf >= 65:
                     FAVORIS.append({"match": label, "score": f"{conf}%", "raison": f"{na if premier else nb} : avantage au classement et à la forme."})
                 if pa["rang"] and pb["rang"] and pa["rang"] != pb["rang"]:
