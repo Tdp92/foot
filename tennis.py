@@ -1,4 +1,5 @@
 """Onglets tennis : résultats TennisMyLife (usage personnel), matchs à venir Live Tennis API."""
+import cotes
 import os, csv, io, json, html, time, math, unicodedata, urllib.request, urllib.parse
 from datetime import datetime, date as Date, timedelta, timezone
 
@@ -190,6 +191,7 @@ def sections(suivi=None):
                     continue
                 pa, pb = profil(h[cle(na)], surface), profil(h[cle(nb)], surface)
                 contenu += carte(m, pa, pb, na, nb, surface, face_a_face(h[cle(na)], na, nb))
+                contenu = cotes.inserer(contenu, "<details class=repli><summary>Face", cotes.tennis(tour, na, nb, m.get("scheduled_time") or ""))
                 date = (m.get("scheduled_time") or "")[:10]
                 tournoi = m.get("tournament") or tour.upper()
                 label = f"{na} – {nb} ({tournoi})"

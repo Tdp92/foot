@@ -1,5 +1,5 @@
 """Analyse des 5 grands championnats + synthèse globale football/tennis."""
-import tennis
+import tennis, cotes
 import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 
@@ -699,6 +699,7 @@ def actualiser():
                     local = d.astimezone()
                     lignes += carte(local, nh, na, pa, pb, p, s, b, c, hist[nh], hist[na], rangs)
                     lignes = lignes.removesuffix("</article>") + recap_buteurs(nh, na, equipes, cache) + "</article>"
+                    lignes = cotes.inserer(lignes, "<div class=barre>", cotes.foot(nom, nh, na, quand))
                     label = f"{nh} – {na} · {nom} · {local:%d/%m}"
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
