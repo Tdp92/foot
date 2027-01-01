@@ -1,6 +1,6 @@
-- name: Tester accès Winamax
-  run: |
-    python -c "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('https://www.winamax.fr/paris-sportifs/', headers={'User-Agent':'Mozilla/5.0'}), timeout=15); print('WINAMAX OK :', r.status); print(r.read(300).decode('utf-8','replace'))"
+name: Tester accès Winamax
+run: |
+python -c "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('https://www.winamax.fr/paris-sportifs/', headers={'User-Agent':'Mozilla/5.0'}), timeout=15); print('WINAMAX OK :', r.status); print(r.read(300).decode('utf-8','replace'))"
 name: Mise à jour foot
 on:
   schedule:
