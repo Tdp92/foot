@@ -127,18 +127,35 @@ def joueurs_match(mid, cache):
     if res: cache[k] = res
     return res
 
+def joueurs_club(club, equipes, cache):
+    """Buts et passes décisives de chaque joueur sur les 5 derniers matchs du club."""
+    tid, mids = equipes.get(club, (None, []))
+    cumul = {}
+    for n, mid in enumerate(mids[-5:]):
+        for pid, qui, t, g, a, img in joueurs_match(mid, cache):
+            if t != tid or not qui: continue
+            x = cumul.setdefault(pid, {"nom":qui, "club":club, "img":img, "g":0, "a":0, "detail":["–"]*len(mids[-5:])})
+            x["g"] += g; x["a"] += a
+            x["detail"][n] = "⚽"*int(g) + "🅰️"*int(a) or "0"
+    return [x for x in cumul.values() if x["g"]+x["a"]]
+
+def recap_buteurs(dom, ext, equipes, cache):
+    lignes = ""
+    for club in (dom, ext):
+        top = sorted(joueurs_club(club, equipes, cache), key=lambda x: (x["g"]+x["a"], x["g"]), reverse=True)[:3]
+        lignes += f"<h4 class=club>{logo(club,18)} {html.escape(club)}</h4>"
+        for x in top:
+            if x["img"]: LOGOS[x["nom"]] = x["img"]
+            avis = "🎯 buteur à tenter" if x["g"] >= 3 else "🅰️ passeur à tenter" if x["a"] >= 3 else ""
+            lignes += (f"<div class=joueur>{logo(x['nom'],30)}<div><b>{html.escape(x['nom'])}</b><small>{avis}</small></div>"
+                       f"<em>{x['g']:.0f} ⚽ · {x['a']:.0f} 🅰️</em></div>")
+        if not top: lignes += "<p class=tag>Aucune donnée.</p>"
+    return ("<details class=repli><summary>Buteurs et passeurs en forme</summary>"
+            f"<p class=tag>Sur les 5 derniers matchs. Vérifie la composition avant de parier.</p>{lignes}</details>")
+
 def buteurs_ligue(nom, equipes, cache):
     """Joueurs les plus décisifs sur les 5 derniers matchs de leur club."""
-    joueurs = []
-    for club, (tid, mids) in equipes.items():
-        cumul = {}
-        for n, mid in enumerate(mids[-5:]):
-            for pid, qui, t, g, a, img in joueurs_match(mid, cache):
-                if t != tid or not qui: continue
-                x = cumul.setdefault(pid, {"nom":qui, "club":club, "img":img, "g":0, "a":0, "detail":["–"]*len(mids[-5:])})
-                x["g"] += g; x["a"] += a
-                x["detail"][n] = "⚽"*int(g) + "🅰️"*int(a) or "0"
-        joueurs += [x for x in cumul.values() if x["g"]+x["a"]]
+    joueurs = [x for club in equipes for x in joueurs_club(club, equipes, cache)]
     joueurs.sort(key=lambda x: (x["g"]+x["a"], x["g"]), reverse=True)
     lignes = ""
     for i, x in enumerate(joueurs[:15], 1):
@@ -370,6 +387,7 @@ header{position:relative;overflow:hidden}header::after{content:"⚽";position:ab
 .joueur small{display:block;color:var(--doux)}.joueur em{font:700 20px "Barlow Condensed",sans-serif;font-style:normal;text-align:right;white-space:nowrap}
 .cinq{display:flex;gap:3px;margin-top:4px}.cinq i{flex:1;min-width:0;background:#8882;border-radius:5px;font-size:11px;font-style:normal;text-align:center;padding:2px 0}
 .duel-ligne{margin:6px 0;font-size:14px}
+.club{margin:10px 0 0}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<20;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -671,6 +689,7 @@ def actualiser():
                     p, s, b = estimer(pa, pb, c, adj.get(norm(nh),0), adj.get(norm(na),0))
                     local = d.astimezone()
                     lignes += carte(local, nh, na, pa, pb, p, s, b, c, hist[nh], hist[na], rangs)
+                    lignes = lignes.removesuffix("</article>") + recap_buteurs(nh, na, equipes, cache) + "</article>"
                     label = f"{nh} – {na} · {nom} · {local:%d/%m}"
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
