@@ -1,5 +1,5 @@
 """Onglets tennis : résultats TennisMyLife (usage personnel), matchs à venir Live Tennis API."""
-import os, csv, io, json, html, unicodedata, urllib.request
+import os, csv, io, json, html, time, unicodedata, urllib.request, urllib.parse
 from datetime import datetime
 
 # Ces listes sont remplies à chaque appel de sections(), puis lues par appli_foot.py.
@@ -11,6 +11,36 @@ def lire_url(url, entetes=None):
     req = urllib.request.Request(url, headers={"User-Agent": "appli-sport/1.0", **entetes})
     with urllib.request.urlopen(req, timeout=40) as r:
         return r.read().decode("utf-8", "replace")
+
+PHOTOS = {}
+
+def photo(nom):
+    """Portrait du joueur : Wikipédia (plusieurs langues), puis TheSportsDB."""
+    if nom in PHOTOS:
+        return PHOTOS[nom]
+    PHOTOS[nom] = ""
+    entetes = {"User-Agent": "appli-sport/1.0 (https://github.com/Tdp92/foot)"}
+    titre = urllib.parse.quote(nom.replace(" ", "_"))
+    for langue in ("en", "fr", "es", "de", "it"):
+        for page in (titre, titre + "_(tennis)"):
+            try:
+                d = json.loads(lire_url(f"https://{langue}.wikipedia.org/api/rest_v1/page/summary/{page}", entetes))
+            except Exception:
+                continue
+            texte = (d.get("description", "") + d.get("extract", "")).lower()
+            if "tenni" in texte and d.get("thumbnail"):
+                PHOTOS[nom] = d["thumbnail"]["source"]
+                return PHOTOS[nom]
+    try:
+        time.sleep(2)  # offre gratuite : environ 30 requêtes par minute
+        d = json.loads(lire_url("https://www.thesportsdb.com/api/v1/json/123/searchplayers.php?p=" + titre, entetes))
+        for x in d.get("player") or []:
+            if x.get("strSport") == "Tennis" and (x.get("strCutout") or x.get("strThumb")):
+                PHOTOS[nom] = x.get("strCutout") or x["strThumb"]
+                break
+    except Exception as ex:
+        print("Photo introuvable :", nom, ex)
+    return PHOTOS[nom]
 
 def cle(nom):
     s = unicodedata.normalize("NFKD", nom).encode("ascii", "ignore").decode().lower().replace("-", " ").split()
@@ -58,8 +88,10 @@ SURFACES = {"clay":("🟠","Terre battue","#c2561f"), "grass":("🟢","Gazon","#
 
 STYLE = """<style>
 .court{color:#fff;border-radius:12px;padding:8px 12px;font-weight:600;display:flex;justify-content:space-between;gap:8px;margin-bottom:8px}
-.face .rond b{width:50px;height:50px;border-radius:50%;background:#fff;color:#2a1b8f;display:grid;place-items:center;font:700 19px "Barlow Condensed",sans-serif}
+.face .rond b{position:relative;overflow:hidden;width:50px;height:50px;border-radius:50%;background:#fff;color:#2a1b8f;display:grid;place-items:center;font:700 19px "Barlow Condensed",sans-serif}
 .vs{align-self:center;font:700 22px "Barlow Condensed",sans-serif;color:var(--doux)}
+.face .rond img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top;background:#fff}
+.face .rond{width:84px;height:84px}.face .rond b{width:72px!important;height:72px!important}
 </style>"""
 
 def face_a_face(matchs, na, nb):
@@ -93,7 +125,9 @@ def carte(m, a, b, na, nb, surface, duels_directs):
     def joueur(nom, p):
         initiales = "".join(x[0] for x in nom.split()[:2]).upper()
         f = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"][-5:])
-        return (f"<div class='eq{' favori' if nom==favori else ''}'><div class=rond style='--v:{p['indice']:.0f};--c:#6d28d9'><b>{e(initiales)}</b></div>"
+        url = photo(nom)
+        img = f"<img src='{e(url)}' alt='' onerror='this.remove()'>" if url else ""
+        return (f"<div class='eq{' favori' if nom==favori else ''}'><div class=rond style='--v:{p['indice']:.0f};--c:#6d28d9'><b>{e(initiales)}{img}</b></div>"
                 f"<b>{e(nom)}</b><small>n° {p['rang'] or '?'} · indice {p['indice']:.0f}</small><div class=f>{f}</div></div>")
 
     def exploits(nom, p):
