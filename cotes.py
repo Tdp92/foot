@@ -328,16 +328,40 @@ def inserer(page, marque, bloc):
     return page if i < 0 else page[:i] + bloc + page[i:]
 def tester_winamax():
     import socketio
-    import uuid
-    import threading
 
-    resultat = {}
-    termine = threading.Event()
-    request_id = str(uuid.uuid4())
-
-    sio = socketio.Client()
+    sio = socketio.Client(logger=True, engineio_logger=True)
 
     @sio.event
+    def connect():
+        print("WINAMAX SOCKET CONNECTE")
+        sio.emit("m", {"route": "tournament:4"})
+
+    @sio.on("m")
+    def recevoir(data):
+        print("MESSAGE WINAMAX :", str(data)[:3000])
+
+    @sio.event
+    def connect_error(data):
+        print("ERREUR CONNEXION :", data)
+
+    @sio.event
+    def disconnect():
+        print("WINAMAX DECONNECTE")
+
+    try:
+        sio.connect(
+            "https://sports-eu-west-3.winamax.fr",
+            transports=["websocket"],
+            socketio_path="/uof-sports-server/socket.io/",
+            headers={"Origin": "https://www.winamax.fr"}
+        )
+        sio.sleep(15)
+    except Exception as ex:
+        print("ERREUR WINAMAX :", repr(ex))
+    finally:
+        if sio.connected:
+            sio.disconnect()
+                 
     def connect():
         print("WINAMAX SOCKET CONNECTE")
         sio.emit("m", {
