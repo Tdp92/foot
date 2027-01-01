@@ -90,6 +90,76 @@ def ajouter_xg(mid, ids, s, cache):
         cache[mid] = s
     return s
 
+SAISONS_PASSEES = ("2021/2022","2022/2023","2023/2024","2024/2025","2025/2026")
+
+def anciens_duels(lid, cache):
+    """Résultats des saisons passées : [date, domicile, extérieur, buts dom., buts ext.]."""
+    res = []
+    for saison in SAISONS_PASSEES:
+        k = f"h:{lid}:{saison}"
+        if k not in cache:
+            try: ms = liste(api(f"/leagues/{lid}/matches?season={saison}&status=all"), "matches")
+            except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+                print("Face-à-face indisponible :", saison, e); continue
+            cache[k] = [[(m.get("time_utc") or m.get("date") or "")[:10], m["home_team"]["name"], m["away_team"]["name"],
+                         m["score_home"], m["score_away"]] for m in ms
+                        if m.get("status")=="finished" and m.get("score_home") is not None and m.get("score_away") is not None]
+        res += cache[k]
+    return res
+
+def joueurs_match(mid, cache):
+    """[id, nom, équipe, buts, passes décisives, photo] pour chaque joueur du match."""
+    k = f"j:{mid}"
+    if k in cache: return cache[k]
+    try: d = liste(api(f"/matches/{mid}/players"), "players")
+    except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as e:
+        print("Joueurs indisponibles :", mid, e); return []
+    res = []
+    for j in d:
+        p = j.get("player") or j
+        val = {}
+        for groupe in j.get("stats") or []:
+            for x in (groupe.get("stats") or {}).values():
+                if x.get("key") in ("goals","assists"):
+                    val[x["key"]] = (x.get("stat") or {}).get("value") or 0
+        res.append([p.get("id") or p.get("player_id"), p.get("name"), j.get("team_id"),
+                    val.get("goals",0), val.get("assists",0), p.get("image_url")])
+    if res: cache[k] = res
+    return res
+
+def buteurs_ligue(nom, equipes, cache):
+    """Joueurs les plus décisifs sur les 5 derniers matchs de leur club."""
+    joueurs = []
+    for club, (tid, mids) in equipes.items():
+        cumul = {}
+        for n, mid in enumerate(mids[-5:]):
+            for pid, qui, t, g, a, img in joueurs_match(mid, cache):
+                if t != tid or not qui: continue
+                x = cumul.setdefault(pid, {"nom":qui, "club":club, "img":img, "g":0, "a":0, "detail":["–"]*len(mids[-5:])})
+                x["g"] += g; x["a"] += a
+                x["detail"][n] = "⚽"*int(g) + "🅰️"*int(a) or "0"
+        joueurs += [x for x in cumul.values() if x["g"]+x["a"]]
+    joueurs.sort(key=lambda x: (x["g"]+x["a"], x["g"]), reverse=True)
+    lignes = ""
+    for i, x in enumerate(joueurs[:15], 1):
+        if x["img"]: LOGOS[x["nom"]] = x["img"]
+        cases = "".join(f"<i>{c}</i>" for c in x["detail"])
+        lignes += (f"<div class=joueur>{logo(x['nom'],40)}<div><b>{i}. {html.escape(x['nom'])}</b>"
+                   f"<small>{logo(x['club'],16)} {html.escape(x['club'])}</small><div class=cinq>{cases}</div></div>"
+                   f"<em>{x['g']:.0f} but{'s' if x['g']>1 else ''}<small>{x['a']:.0f} passe{'s' if x['a']>1 else ''} D</small></em></div>")
+    return (f"<article><details><summary>{logo(nom,24)} {nom}</summary>"
+            f"{lignes or '<p class=vide>Données joueurs indisponibles.</p>'}</details></article>")
+
+def bloc_duels(dom, ext, duels):
+    if not duels:
+        return "<details class=repli><summary>Face-à-face : aucun match trouvé</summary></details>"
+    v = sum(x[3]>x[4] if x[1]==dom else x[4]>x[3] for x in duels)
+    n = sum(x[3]==x[4] for x in duels)
+    lignes = "".join(f"<p class=duel-ligne><small>{x[0][8:10]}/{x[0][5:7]}/{x[0][:4]}</small> {html.escape(x[1])} <b>{x[3]}-{x[4]}</b> {html.escape(x[2])}</p>" for x in duels)
+    buts = sum(x[3]+x[4] for x in duels)/len(duels)
+    return (f"<details class=repli><summary>Face-à-face : {html.escape(dom)} {v}V {n}N {len(duels)-v-n}D</summary>"
+            f"<p class=tag>{len(duels)} derniers duels · {buts:.1f} buts par match</p>{lignes}</details>")
+
 def suivi_bilan(suivi):
     """Compare la confiance annoncée aux résultats réels."""
     finis = [v for v in suivi.values() if v.get("ok") is not None]
@@ -162,18 +232,20 @@ def bilan(matchs):
             "bp":sum(m["buts"][i] for m,i in matchs)/n, "bc":sum(m["buts"][1-i] for m,i in matchs)/n,
             "ppm":(3*res.count("V")+res.count("N"))/n, "serie":res[-5:]}
 
-def contexte(hist, rangs, h, a, quand):
+def contexte(hist, rangs, h, a, quand, anciens=()):
     """Infos en plus de la forme : saison, domicile/extérieur, repos, face-à-face."""
     ha, hb = hist[h], hist[a]
     def repos(x):
         try: return (datetime.fromisoformat(quand[:10]) - datetime.fromisoformat(x[-1][0]["date"][:10])).days
         except ValueError: return 7
-    duels = [m["buts"][i]-m["buts"][1-i] for m,i in ha if a in (m["home"], m["away"])]
+    saison = [[m["date"][:10], m["home"], m["away"], *m["buts"]] for m,i in ha]
+    duels = sorted((x for x in [*anciens, *saison] if {x[1],x[2]} == {h,a} and x[0] < quand[:10]), reverse=True)[:6]
+    ecarts = [x[3]-x[4] if x[1]==h else x[4]-x[3] for x in duels]
     joues = sorted((m for l in hist.values() for m,i in l if i==0), key=lambda m: m["date"])
     return {"modele": forces(joues, h, a),
             "bilan": (bilan([x for x in ha if x[1]==0]), bilan([x for x in hb if x[1]==1])),
             "repos": (repos(ha), repos(hb)), "rang": (rangs.get(h), rangs.get(a)),
-            "duel": sum(duels)/len(duels) if duels else 0}
+            "duels": duels, "duel": sum(ecarts)/(len(ecarts)+2)}
 
 def classer(hist):
     def cle(n):
@@ -294,21 +366,18 @@ header{position:relative;overflow:hidden}header::after{content:"⚽";position:ab
 .lieux .f{gap:2px}.lieux .f i{width:19px;height:19px;font:700 11px/19px Barlow,sans-serif}
 .alerte{margin-top:8px;border-radius:10px;padding:8px 10px;background:#c96a0026;font-weight:600;font-size:13px}
 .repli{border-top:1px solid #8883;margin-top:6px}
+.joueur{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #8883}.joueur>div{flex:1;min-width:0}
+.joueur small{display:block;color:var(--doux)}.joueur em{font:700 20px "Barlow Condensed",sans-serif;font-style:normal;text-align:right;white-space:nowrap}
+.cinq{display:flex;gap:3px;margin-top:4px}.cinq i{flex:1;min-width:0;background:#8882;border-radius:5px;font-size:11px;font-style:normal;text-align:center;padding:2px 0}
+.duel-ligne{margin:6px 0;font-size:14px}
 </style>"""
 SCRIPT = """<script>
-function voir(i){for(let k=0;k<8;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
+function voir(i){for(let k=0;k<20;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
 if(s){s.hidden=k!=i;o.className=k==i?'on':''}}history.replaceState(null,'','#'+i)}
 voir(Number(location.hash.slice(1))||0)</script>"""
 
 def niveau(n):
     return ("En feu","#14a05c") if n>=70 else ("En forme","#5a9e2f") if n>=55 else ("Moyen","#d08a12") if n>=40 else ("En difficulté","#c0392f")
-
-def graphe(nom, prof):
-    haut = max(max(x) for x in prof["serie"]) or 1
-    barres = "".join(f"<rect x={k*34+4} y={60-c/haut*56:.0f} width=12 height={c/haut*56:.0f} fill='#14a05c'/>"
-                     f"<rect x={k*34+17} y={60-d/haut*56:.0f} width=12 height={d/haut*56:.0f} fill='#c0392f'/>"
-                     for k,(c,d) in enumerate(prof["serie"]))
-    return f"<p>{html.escape(nom)}</p><svg viewBox='0 0 276 62' width=100%>{barres}</svg>"
 
 def forme_detail(nom, hist, rangs):
     lignes = ""
@@ -366,13 +435,14 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     if not indecis: fav[k//2] = " favori"
     barre = "".join(f"<span style='width:{v:.1%};background:var(--{k})'></span>" for v,k in zip(p,("a","n","b")))
     return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>confiance {mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
+            f"{bloc_duels(dom,ext,c['duels'])}"
             f"<details class=repli><summary>Bilan domicile / extérieur</summary>{bloc_lieux(dom,ext,c['bilan'])}</details>"
             f"{'<div class=alerte>⚠ Favori faible dans cette configuration (domicile/extérieur) : prudence</div>' if fragile(p,c) and not indecis else ''}"
             f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
             f"<div class=pied>Buts attendus {buts['xa']:.1f} – {buts['xb']:.1f} · +2,5 buts {buts['plus']:.0%} · les deux marquent {buts['deux']:.0%}</div>"
             f"{forme_detail(dom,ha,rangs)}{forme_detail(ext,hb,rangs)}"
             f"<details><summary>Stats par match (5 derniers)</summary>{duels}</details>"
-            f"<details><summary>Graphiques : danger créé (vert) et subi (rouge)</summary>{graphe(dom,pa)}{graphe(ext,pb)}</details></article>")
+            "</article>")
 
 def classement(hist):
     lignes = ""
@@ -554,11 +624,14 @@ def actualiser():
     adj, maintenant = ajustements(), datetime.now(timezone.utc)
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
+    buteurs = ""
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
         charger_espn(nom)
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
         hist, lignes = {}, ""
+        equipes = {}
+        anciens = anciens_duels(lid, cache)
         for m in sorted(matchs, key=lambda m: m.get("time_utc") or m.get("date") or ""):
             quand = m.get("time_utc") or m.get("date") or ""
             h, a = m["home_team"], m["away_team"]
@@ -571,7 +644,7 @@ def actualiser():
             if pret:
                 pa, pb = profil(hist[h["name"]]), profil(hist[a["name"]])
                 rangs = espn_enrichir_rangs(nom, classer(hist))
-                c = contexte(hist, rangs, h["name"], a["name"], quand)
+                c = contexte(hist, rangs, h["name"], a["name"], quand, anciens)
             if joue:
                 v = suivi.get(str(m["id"]))
                 if v and v.get("ok") is None:
@@ -586,6 +659,8 @@ def actualiser():
                     total += 1
                 x = {"buts": buts, "s": ajouter_xg(m["id"], (h.get("id"), a.get("id")), stats(m["id"], cache), cache), "date": quand,
                      "home": h["name"], "away": a["name"]}
+                for t in (h, a):
+                    equipes.setdefault(t["name"], (t.get("id"), []))[1].append(m["id"])
                 hist.setdefault(h["name"], []).append((x,0))
                 hist.setdefault(a["name"], []).append((x,1))
             elif pret and quand:
@@ -609,9 +684,13 @@ def actualiser():
                     nom_out, outsider, favori = (na, pb, pa) if k==0 else (nh, pa, pb)
                     if 1-p[k] >= .45 and outsider["indice"]-favori["indice"] >= 8:
                         coup(risques, f"{nom_out} gagne ou nul", 1-p[k])
+        buteurs += buteurs_ligue(nom, equipes, cache)
         (DIR/"cache.json").write_text(json.dumps(cache), encoding="utf-8")
         onglets += f"<button onclick='voir({ligue_index})' id=o{ligue_index}>{logo(nom,20)} {nom}</button>"
         corps += f"<section id=s{ligue_index}><h2 class=ligue>{logo(nom,52)} {nom}</h2>" + classement(hist) + (lignes or "<p class=vide>Pas de match à estimer dans les 10 prochains jours.</p>") + "</section>"
+
+    onglets += "<button onclick='voir(8)' id=o8>⚽ Buteurs</button>"
+    corps += f"<section id=s8><p class=tag>5 derniers matchs de championnat de chaque club, du plus ancien au plus récent.</p>{buteurs}</section>"
 
     tennis_sections = tennis.sections()
     fav_tennis = getattr(tennis, "FAVORIS", [])
