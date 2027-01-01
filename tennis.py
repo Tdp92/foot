@@ -1,5 +1,5 @@
 """Onglets tennis : résultats TennisMyLife (usage personnel), matchs à venir Live Tennis API."""
-import os, csv, io, json, html, time, unicodedata, urllib.request, urllib.parse
+import os, csv, io, json, html, time, math, unicodedata, urllib.request, urllib.parse
 from datetime import datetime
 
 # Ces listes sont remplies à chaque appel de sections(), puis lues par appli_foot.py.
@@ -105,22 +105,24 @@ def face_a_face(matchs, na, nb):
                      f"Victoire <b>{e(na if m['v'] else nb)}</b> {e(m['score'])}</p>" for m in duels)
     return (f"<details class=repli><summary>Face-à-face : {e(na)} {v} – {len(duels)-v} {e(nb)}</summary>{lignes}</details>")
 
+def avis(a, b):
+    """(le joueur a a l'avantage ?, confiance en %) d'après forme, surface, victoires et classement."""
+    points = a["indice"] - b["indice"]
+    if a["rang"] and b["rang"]:
+        points += 8*math.log2(b["rang"]/a["rang"])  # +8 quand le classement est deux fois meilleur
+    return points >= 0, min(90, round(100/(1+math.exp(-abs(points)/18))))
+
 def carte(m, a, b, na, nb, surface, duels_directs):
     e = html.escape
-    # mêmes seuils que la vue globale
-    verdict, classe, chiffre, legende, favori, alerte = "Match ouvert", "haut", "–", "pas d'avantage net", "", ""
-    if a["rang"] and b["rang"] and a["rang"] != b["rang"]:
-        (out, nom_out), (fav, nom_fav) = ((a,na),(b,nb)) if a["rang"] > b["rang"] else ((b,nb),(a,na))
-        ecart = out["indice"] - fav["indice"]
-        if ecart >= 3:
-            verdict, classe, favori = f"🔥 Surprise : {e(nom_out)}", "moyen", nom_out
-            chiffre, legende = f"{min(95, int(55+ecart*1.5))}/100", "score surprise"
-        elif ecart <= -8:
-            conf = min(95, int(60 - ecart*.8 + min(abs(a['rang']-b['rang']),100)/10))
-            verdict, classe, favori = f"★ {e(nom_fav)} favori", "fort", nom_fav
-            chiffre, legende = f"{conf}%", "confiance"
-        if -7 < ecart <= 3:
-            alerte = f"<div class=alerte>⚡ Surprise possible de {e(nom_out)}</div>"
+    premier, conf = avis(a, b)
+    (fav, nom_fav), (out, nom_out) = ((a,na),(b,nb)) if premier else ((b,nb),(a,na))
+    classe, niveau = ("fort","net favori") if conf >= 68 else ("moyen","avantage") if conf >= 58 else ("haut","léger avantage")
+    verdict, favori = f"★ {e(nom_fav)} : {niveau}", nom_fav
+    chiffre, legende, alerte = f"{conf}%", "confiance", ""
+    if out["indice"] - fav["indice"] >= 3:
+        alerte = f"<div class=alerte>⚡ Surprise possible : {e(nom_out)} est plus en forme</div>"
+    elif fav["rang"] and out["rang"] and fav["rang"] > out["rang"]:
+        alerte = f"<div class=alerte>🔥 {e(nom_fav)} est moins bien classé mais plus en forme</div>"
 
     def joueur(nom, p):
         initiales = "".join(x[0] for x in nom.split()[:2]).upper()
@@ -177,16 +179,12 @@ def sections():
                 date = (m.get("scheduled_time") or "")[:10]
                 tournoi = m.get("tournament") or tour.upper()
                 label = f"{na} – {nb} ({tournoi})"
-                # Favori selon le classement, pondéré par l'indice de forme.
+                premier, conf = avis(pa, pb)
+                if conf >= 65:
+                    FAVORIS.append({"match": label, "score": f"{conf}%", "raison": f"{na if premier else nb} : avantage au classement et à la forme."})
                 if pa["rang"] and pb["rang"] and pa["rang"] != pb["rang"]:
                     fav, outsider = (pa, pb) if pa["rang"] < pb["rang"] else (pb, pa)
-                    nom_fav = na if fav is pa else nb
                     nom_out = nb if fav is pa else na
-                    diff_rang = abs(pa["rang"] - pb["rang"])
-                    ecart_indice = fav["indice"] - outsider["indice"]
-                    if ecart_indice >= 8:
-                        confiance = min(95, int(60 + ecart_indice * 0.8 + min(diff_rang,100)/10))
-                        FAVORIS.append({"match": label, "score": f"{confiance}%", "raison": f"{nom_fav} est mieux classé et possède un indice supérieur de {ecart_indice:.0f} points."})
                     # Outsider : classement inférieur mais dynamique statistique meilleure.
                     ecart_surprise = outsider["indice"] - fav["indice"]
                     if ecart_surprise >= 3:
