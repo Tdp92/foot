@@ -53,22 +53,43 @@ def profil(matchs, surface):
     return {"rang": rang, "forme": forme, "terrain": terrain, "qualite": qualite, "exploits": len(exploits),
             "meilleur": meilleur, "serie": [m["v"] for m in dix], "indice": sum(v*p for v,p in parts)/sum(p for _,p in parts)}
 
+SURFACES = {"clay":("🟠","Terre battue","#c2561f"), "grass":("🟢","Gazon","#2f7d3a"), "hard":("🔵","Dur","#1f62b5")}
+
+STYLE = """<style>
+.court{color:#fff;border-radius:12px;padding:8px 12px;font-weight:600;display:flex;justify-content:space-between;gap:8px;margin-bottom:8px}
+.face .rond b{width:50px;height:50px;border-radius:50%;background:#fff;color:#2a1b8f;display:grid;place-items:center;font:700 19px "Barlow Condensed",sans-serif}
+.vs{align-self:center;font:700 22px "Barlow Condensed",sans-serif;color:var(--doux)}
+</style>"""
+
 def carte(m, a, b, na, nb, surface):
     e = html.escape
-    alerte = ""
+    # mêmes seuils que la vue globale
+    verdict, classe, chiffre, legende, favori, alerte = "Match ouvert", "haut", "–", "pas d'avantage net", "", ""
     if a["rang"] and b["rang"] and a["rang"] != b["rang"]:
-        (out, nom), fav = ((a,na), b) if a["rang"] > b["rang"] else ((b,nb), a)
+        (out, nom_out), (fav, nom_fav) = ((a,na),(b,nb)) if a["rang"] > b["rang"] else ((b,nb),(a,na))
         ecart = out["indice"] - fav["indice"]
-        if ecart > 3:
-            alerte = f"<p style='color:#e05a2b;font-weight:700'>🔥 Alerte surprise : {e(nom)} arrive en meilleure forme que son adversaire mieux classé.</p>"
-        elif ecart > -7:
-            alerte = f"<p style='color:#d08a12;font-weight:700'>⚡ Surprise possible de {e(nom)}.</p>"
-    def bloc(nom, p):
-        f = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"])
+        if ecart >= 3:
+            verdict, classe, favori = f"🔥 Surprise : {e(nom_out)}", "moyen", nom_out
+            chiffre, legende = f"{min(95, int(55+ecart*1.5))}/100", "score surprise"
+        elif ecart <= -8:
+            conf = min(95, int(60 - ecart*.8 + min(abs(a['rang']-b['rang']),100)/10))
+            verdict, classe, favori = f"★ {e(nom_fav)} favori", "fort", nom_fav
+            chiffre, legende = f"{conf}%", "confiance"
+        if -7 < ecart <= 3:
+            alerte = f"<div class=alerte>⚡ Surprise possible de {e(nom_out)}</div>"
+
+    def joueur(nom, p):
+        initiales = "".join(x[0] for x in nom.split()[:2]).upper()
+        f = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"][-5:])
+        return (f"<div class='eq{' favori' if nom==favori else ''}'><div class=rond style='--v:{p['indice']:.0f};--c:#6d28d9'><b>{e(initiales)}</b></div>"
+                f"<b>{e(nom)}</b><small>n° {p['rang'] or '?'} · indice {p['indice']:.0f}</small><div class=f>{f}</div></div>")
+
+    def exploits(nom, p):
         mm = p["meilleur"]
-        detail = f"Meilleure victoire : {e(mm['nom'])} (n° {mm['adv']}). " if mm else "Aucune victoire récente. "
-        return (f"<div class=rang><b>{e(nom)} (n° {p['rang'] or '?'})</b><em>{p['indice']:.0f}</em><u><s style='width:{p['indice']:.0f}%'></s></u>"
-                f"<div class=f>{f}</div><small style='grid-column:1/-1'>{detail}{p['exploits']} victoire(s) contre mieux classé.</small></div>")
+        detail = f"Meilleure victoire : {e(mm['nom'])} (n° {mm['adv']})." if mm else "Aucune victoire récente."
+        serie = "".join(f"<i class={'V' if v else 'D'}>{'V' if v else 'D'}</i>" for v in p["serie"])
+        return f"<p><b>{e(nom)}</b><br>{detail} {p['exploits']} victoire(s) contre mieux classé.</p><div class=f>{serie}</div>"
+
     duels = ""
     for titre, k in (("Forme %","forme"), ("Surface %","terrain"), ("Niveau battu","qualite")):
         x, y = a[k], b[k]
@@ -77,9 +98,14 @@ def carte(m, a, b, na, nb, surface):
         h = max(x,y) or 1
         duels += (f"<div class=duel><b>{x:.0f}</b><u><s style='width:{x/h:.0%}'></s></u><span>{titre}</span>"
                   f"<u class=r><s style='width:{y/h:.0%}'></s></u><b>{y:.0f}</b></div>")
+    icone, nom_surface, couleur = SURFACES.get(surface, ("🎾", surface or "Surface inconnue", "#5b4df5"))
     quand = (m.get("scheduled_time") or "")[:10]
-    return (f"<article><time>{quand[8:]}/{quand[5:7]} · {e(m.get('tournament') or '')} · {e(surface or 'surface inconnue')}</time>"
-            f"{alerte}{bloc(na,a)}{bloc(nb,b)}{duels}</article>")
+    return (f"<article><div class={classe}><div class=court style='background:{couleur}'><span>{icone} {e(m.get('tournament') or '')}</span>"
+            f"<span>{quand[8:]}/{quand[5:7]} · {e(nom_surface)}</span></div>"
+            f"<div class=verdict><b>{verdict}</b><span><strong>{chiffre}</strong>{legende}</span></div>"
+            f"<div class=face>{joueur(na,a)}<span class=vs>VS</span>{joueur(nb,b)}</div></div>{alerte}"
+            f"<details class=repli><summary>Comparatif</summary>{duels}</details>"
+            f"<details class=repli><summary>10 derniers matchs et exploits</summary>{exploits(na,a)}{exploits(nb,b)}</details></article>")
 
 def sections():
     """Renvoie les onglets ATP/WTA et alimente les classements de la vue globale."""
@@ -123,5 +149,6 @@ def sections():
             print("Tennis", tour, repr(e))
             contenu = f"<p class=vide>Tennis indisponible : {html.escape(str(e))}</p>"
         contenu = contenu or "<p class=vide>Aucun match à analyser pour le moment.</p>"
-        res.append(("Tennis " + tour.upper(), contenu))
+        entete = f"<h2 class=ligue>🎾 Tennis {tour.upper()}</h2>"
+        res.append(("🎾 Tennis " + tour.upper(), STYLE + entete + contenu))
     return res
