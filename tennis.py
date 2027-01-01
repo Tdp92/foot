@@ -18,7 +18,7 @@ def cle(nom):
 
 def historique(tour):
     an = datetime.now().year
-    fichiers = [f"{y}{s}.csv" for y in (an-2, an-1, an) for s in (("", "_challenger") if tour=="atp" else ("_wta",))]
+    fichiers = [f"{y}{s}.csv" for y in range(an-5, an+1) for s in (("", "_challenger") if tour=="atp" else ("_wta",))]
     fichiers += ["ongoing_tourneys.csv", "challenger_ongoing_tourneys.csv"] if tour=="atp" else ["wta_ongoing_tourneys.csv"]
     lignes = {}
     for f in fichiers:
@@ -37,7 +37,8 @@ def historique(tour):
         for moi, lui, gagne in (("winner","loser",True), ("loser","winner",False)):
             rang = lambda x: int(float(l[x+"_rank"])) if l.get(x+"_rank") else None
             joueurs.setdefault(cle(l.get(moi+"_name") or ""), []).append(
-                {"v": gagne, "surf": (l.get("surface") or "").lower(), "rang": rang(moi), "adv": rang(lui), "nom": l.get(lui+"_name")})
+                {"v": gagne, "surf": (l.get("surface") or "").lower(), "rang": rang(moi), "adv": rang(lui), "nom": l.get(lui+"_name"),
+                     "date": l.get("tourney_date") or "", "tournoi": l.get("tourney_name") or "", "score": l.get("score") or ""})
     return joueurs
 
 def profil(matchs, surface):
@@ -61,7 +62,18 @@ STYLE = """<style>
 .vs{align-self:center;font:700 22px "Barlow Condensed",sans-serif;color:var(--doux)}
 </style>"""
 
-def carte(m, a, b, na, nb, surface):
+def face_a_face(matchs, na, nb):
+    """Duels entre les deux joueurs, vus du côté du premier (les plus récents d'abord)."""
+    duels = [m for m in matchs if cle(m["nom"] or "") == cle(nb)][::-1]
+    if not duels:
+        return "<details class=repli><summary>Face-à-face : aucun duel trouvé</summary></details>"
+    e = html.escape
+    v = sum(m["v"] for m in duels)
+    lignes = "".join(f"<p class=duel-ligne><small>{m['date'][6:8]}/{m['date'][4:6]}/{m['date'][:4]} · {e(m['tournoi'])} · {e(m['surf'])}</small><br>"
+                     f"Victoire <b>{e(na if m['v'] else nb)}</b> {e(m['score'])}</p>" for m in duels)
+    return (f"<details class=repli><summary>Face-à-face : {e(na)} {v} – {len(duels)-v} {e(nb)}</summary>{lignes}</details>")
+
+def carte(m, a, b, na, nb, surface, duels_directs):
     e = html.escape
     # mêmes seuils que la vue globale
     verdict, classe, chiffre, legende, favori, alerte = "Match ouvert", "haut", "–", "pas d'avantage net", "", ""
@@ -104,6 +116,7 @@ def carte(m, a, b, na, nb, surface):
             f"<span>{quand[8:]}/{quand[5:7]} · {e(nom_surface)}</span></div>"
             f"<div class=verdict><b>{verdict}</b><span><strong>{chiffre}</strong>{legende}</span></div>"
             f"<div class=face>{joueur(na,a)}<span class=vs>VS</span>{joueur(nb,b)}</div></div>{alerte}"
+            f"{duels_directs}"
             f"<details class=repli><summary>Comparatif</summary>{duels}</details>"
             f"<details class=repli><summary>10 derniers matchs et exploits</summary>{exploits(na,a)}{exploits(nb,b)}</details></article>")
 
@@ -126,7 +139,7 @@ def sections():
                 if len(h.get(cle(na), [])) < 4 or len(h.get(cle(nb), [])) < 4:
                     continue
                 pa, pb = profil(h[cle(na)], surface), profil(h[cle(nb)], surface)
-                contenu += carte(m, pa, pb, na, nb, surface)
+                contenu += carte(m, pa, pb, na, nb, surface, face_a_face(h[cle(na)], na, nb))
                 date = (m.get("scheduled_time") or "")[:10]
                 tournoi = m.get("tournament") or tour.upper()
                 label = f"{na} – {nb} ({tournoi})"
