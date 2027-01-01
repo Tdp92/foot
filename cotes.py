@@ -356,8 +356,7 @@ def tester_winamax():
             "https://sports-eu-west-3.winamax.fr",
             transports=["websocket"],
             socketio_path="/uof-sports-server/socket.io/",
-            headers={"Origin": "https://www.winamax.fr"},
-            wait_timeout=15
+            headers={"Origin": "https://www.winamax.fr"}
         )
 
         if termine.wait(20):
