@@ -1,41 +1,55 @@
-name: Tester accès Winamax
-run: |
-python -c "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('https://www.winamax.fr/paris-sportifs/', headers={'User-Agent':'Mozilla/5.0'}), timeout=15); print('WINAMAX OK :', r.status); print(r.read(300).decode('utf-8','replace'))"
+
 name: Mise à jour foot
+
 on:
   schedule:
     - cron: "17 */3 * * *"
   workflow_dispatch:
+
 permissions:
   contents: read
   pages: write
   id-token: write
+
 jobs:
   maj:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/cache@v4
         with:
           path: cache.json
           key: stats-${{ github.run_id }}
           restore-keys: stats-
+
       - uses: actions/cache@v4
         with:
           path: suivi.json
           key: suivi-${{ github.run_id }}
           restore-keys: suivi-
-      - run: python3 appli_foot.py
+
+      - name: Tester accès Winamax
+        run: |
+          python3 -c "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('https://www.winamax.fr/paris-sportifs/', headers={'User-Agent':'Mozilla/5.0'}), timeout=15); print('WINAMAX OK :', r.status); print(r.read(300).decode('utf-8','replace'))"
+
+      - name: Mise à jour application
+        run: python3 appli_foot.py
         env:
           PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
           TZ: Europe/Paris
+
       - run: mkdir site && cp analyse.html site/index.html
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
       - uses: actions/deploy-pages@v4
+
 env:
   PITCHAPI_KEY: ${{ secrets.PITCHAPI_KEY }}
   TENNIS_KEY: ${{ secrets.TENNIS_KEY }}
