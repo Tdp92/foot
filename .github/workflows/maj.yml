@@ -31,10 +31,12 @@ jobs:
           path: suivi.json
           key: suivi-${{ github.run_id }}
           restore-keys: suivi-
-
+          
       - name: Tester accès Winamax
+        continue-on-error: true
         run: |
-          python3 -c "import urllib.request; r=urllib.request.urlopen(urllib.request.Request('https://www.winamax.fr/paris-sportifs/', headers={'User-Agent':'Mozilla/5.0'}), timeout=15); print('WINAMAX OK :', r.status); print(r.read(300).decode('utf-8','replace'))"
+          pip install "python-socketio<5"
+          python3 -c "import cotes; cotes.tester_winamax()" 
 
       - name: Mise à jour application
         run: python3 appli_foot.py
