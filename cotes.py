@@ -330,6 +330,8 @@ def inserer(page, marque, bloc):
 
 def tester_winamax():
     import socketio
+    import threading
+    import uuid
 
     sio = socketio.Client(
         reconnection=False,
@@ -337,89 +339,76 @@ def tester_winamax():
         engineio_logger=False
     )
 
-    recherches = [
-        "real madrid",
-        "barcelone",
-        "barcelona",
-        "atletico madrid",
-        "atlético madrid",
-        "sevilla",
-        "séville",
-        "valencia",
-        "valence",
-        "villarreal",
-        "vila-real",
-        "real betis",
-        "betis",
-        "athletic bilbao",
-        "athletic club",
-        "real sociedad",
-        "girona",
-        "getafe",
-        "celta vigo",
-        "osasuna",
-        "espanyol",
-        "mallorca",
-        "rayo vallecano"
-    ]
-
-    championnats = [1, 4, 29, 33, 42, 83, 95, 833, 3657]
-
-    resultats = set()
-    compteur = {"messages": 0}
-
-    def analyser(data):
-        if not isinstance(data, dict):
-            return
-
-        matches = data.get("matches", {})
-
-        if not isinstance(matches, dict):
-            return
-
-        for match_id, match in matches.items():
-            if not isinstance(match, dict):
-                continue
-
-            nom = str(match.get("title", "")).lower()
-
-            for equipe in recherches:
-                if equipe in nom:
-                    resultat = (
-                        str(match.get("title")),
-                        str(match_id),
-                        str(match.get("tournamentId"))
-                    )
-
-                    if resultat not in resultats:
-                        resultats.add(resultat)
-
-                        print("\n================================")
-                        print("MATCH TROUVE :", resultat[0])
-                        print("ID MATCH :", resultat[1])
-                        print("ID CHAMPIONNAT :", resultat[2])
-                        print("================================")
+    evenement = threading.Event()
+    resultat = {"trouve": False}
 
     @sio.on("connect")
     def connect():
         print("WINAMAX CONNECTE")
 
-        for tournoi_id in championnats:
-            sio.emit("m", {
-                "route": f"tournament:{tournoi_id}"
-            })
+        rid = str(uuid.uuid4())
 
-            print("RECHERCHE CHAMPIONNAT ID :", tournoi_id)
+        sio.emit("m", {
+            "route": "tournament:4",
+            "menu": True,
+            "requestId": rid
+        })
+
+        print("CATALOGUE DES CHAMPIONNATS DEMANDE")
 
     @sio.on("m")
     def message(data):
-        compteur["messages"] += 1
-        analyser(data)
+        if not isinstance(data, dict):
+            return
 
-    @sio.on("message")
-    def message_standard(data):
-        compteur["messages"] += 1
-        analyser(data)
+        tournois = data.get("tournaments", {})
+
+        if not isinstance(tournois, dict) or not tournois:
+            return
+
+        resultat["trouve"] = True
+
+        print("\nNOMBRE DE TOURNOIS :", len(tournois))
+        print("\n========== CHAMPIONNATS ESPAGNOLS ==========")
+
+        mots_cles = [
+            "liga",
+            "laliga",
+            "primera",
+            "division",
+            "espagne",
+            "spain",
+            "spanish"
+        ]
+
+        trouves = 0
+
+        for tournoi_id, tournoi in tournois.items():
+            if not isinstance(tournoi, dict):
+                continue
+
+            nom = str(tournoi.get("tournamentName", ""))
+            nom_min = nom.lower()
+
+            if any(mot in nom_min for mot in mots_cles):
+                print(
+                    "ID :", tournoi_id,
+                    "| NOM :", nom
+                )
+                trouves += 1
+
+        print("\nNOMBRE DE COMPETITIONS CORRESPONDANTES :", trouves)
+
+        print("\n========== CATALOGUE COMPLET ==========")
+
+        for tournoi_id, tournoi in tournois.items():
+            if isinstance(tournoi, dict):
+                print(
+                    "ID :", tournoi_id,
+                    "| NOM :", tournoi.get("tournamentName", tournoi)
+                )
+
+        evenement.set()
 
     @sio.on("disconnect")
     def disconnect():
@@ -435,14 +424,10 @@ def tester_winamax():
             }
         )
 
-        sio.sleep(15)
+        evenement.wait(timeout=15)
 
-        print("\n========== BILAN ==========")
-        print("MESSAGES RECUS :", compteur["messages"])
-        print("MATCHS REPERES :", len(resultats))
-
-        if not resultats:
-            print("AUCUN MATCH TROUVE")
+        if not resultat["trouve"]:
+            print("CATALOGUE NON RECUPERE")
 
     except Exception as e:
         print("ERREUR WINAMAX :", repr(e))
