@@ -327,15 +327,14 @@ def inserer(page, marque, bloc):
     i = page.rfind(marque)
     return page if i < 0 else page[:i] + bloc + page[i:]
 
+
 def tester_winamax():
     import socketio
-    import uuid
-    import threading
 
-    request_id = str(uuid.uuid4())
-    resultat = {}
-    termine = threading.Event()
     sio = socketio.Client()
+    resultat = {}
+    termine = __import__("threading").Event()
+    request_id = str(__import__("uuid").uuid4())
 
     @sio.on("m")
     def recevoir(data):
@@ -366,41 +365,39 @@ def tester_winamax():
             odds = resultat.get("odds", {})
 
             print("WINAMAX DONNEES RECUES")
-            print("Matchs :", len(matchs))
-            print("Paris :", len(bets))                   
-                 for oid in bet.get("outcomes", []):
-                        resultat = outcomes.get(str(oid), {})
+            print("Nombre de matchs :", len(matchs))
+            print("Nombre de paris :", len(bets))
+            print("Nombre de résultats :", len(outcomes))
+            print("Nombre de cotes :", len(odds))
+
+            for match in list(matchs.values())[:5]:
+                print("MATCH :", match.get("title"))
+
+            for bet in bets.values():
+                if bet.get("template") == "3way":
+                    print("PARI :", bet.get("betTitle"))
+
+                    for oid in bet.get("outcomes", []):
+                        selection = outcomes.get(str(oid), {})
                         cote = odds.get(str(oid))
 
                         if cote is not None:
                             cote = float(cote)
-                            if cote.is_integer():
+                            if cote >= 100:
                                 cote /= 100
 
                         print(
-                            "SELECTION :", resultat.get("label"),
+                            "SELECTION :", selection.get("label"),
                             "| COTE :", cote
                         )
-            print("Résultats :", len(outcomes))
-            print("Cotes :", len(odds))
 
-            for match in list(matchs.values())[:3]:
-                print("MATCH :", match.get("title"))
-                print("MAIN BET :", match.get("mainBetId"))
-
-            for bet in bets.values():
-                if bet.get("template") == "3way":
-                    print("PARI :", bet)
                     break
-
-            print("EXEMPLE COTES :", list(odds.items())[:10])
-            print("EXEMPLE RESULTATS :", list(outcomes.items())[:10])
         else:
             print("PAS DE REPONSE AVEC REQUEST ID")
 
     except Exception as ex:
         print("ERREUR WINAMAX :", repr(ex))
+
     finally:
         if sio.connected:
             sio.disconnect()
-
