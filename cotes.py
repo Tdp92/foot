@@ -367,7 +367,20 @@ def tester_winamax():
 
             print("WINAMAX DONNEES RECUES")
             print("Matchs :", len(matchs))
-            print("Paris :", len(bets))
+            print("Paris :", len(bets))                   
+                 for oid in bet.get("outcomes", []):
+                        resultat = outcomes.get(str(oid), {})
+                        cote = odds.get(str(oid))
+
+                        if cote is not None:
+                            cote = float(cote)
+                            if cote.is_integer():
+                                cote /= 100
+
+                        print(
+                            "SELECTION :", resultat.get("label"),
+                            "| COTE :", cote
+                        )
             print("Résultats :", len(outcomes))
             print("Cotes :", len(odds))
 
