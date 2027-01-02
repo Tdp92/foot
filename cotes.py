@@ -332,6 +332,7 @@ def tester_winamax():
     import socketio
     import threading
     import uuid
+    import json
 
     sio = socketio.Client(
         reconnection=False,
@@ -339,29 +340,46 @@ def tester_winamax():
         engineio_logger=False
     )
 
-    donnees = {}
     evenement = threading.Event()
+    compteur = {"messages": 0}
+
+    def afficher_message(source, data):
+        compteur["messages"] += 1
+
+        print("\n========== MESSAGE WINAMAX", compteur["messages"], "==========")
+        print("EVENEMENT :", source)
+        print("TYPE :", type(data).__name__)
+
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except Exception:
+                pass
+
+        print("CONTENU :", repr(data)[:12000])
+        evenement.set()
 
     @sio.on("connect")
     def connect():
         print("WINAMAX CONNECTE")
+
         rid = str(uuid.uuid4())
+
         sio.emit("m", {
             "route": "tournament:4",
             "menu": True,
             "requestId": rid
         })
 
+        print("DEMANDE MENU ENVOYEE")
+
     @sio.on("message")
     def message(data):
-        if not isinstance(data, dict):
-            return
+        afficher_message("message", data)
 
-        # On conserve toutes les données reçues
-        donnees.update(data)
-
-        if any(k in data for k in ("tournaments", "matches", "menu")):
-            evenement.set()
+    @sio.on("m")
+    def message_m(data):
+        afficher_message("m", data)
 
     @sio.on("disconnect")
     def disconnect():
@@ -377,67 +395,10 @@ def tester_winamax():
 
         evenement.wait(timeout=15)
 
-        tournois = donnees.get("tournaments", [])
+        sio.sleep(5)
 
-        print("NOMBRE DE TOURNOIS :", len(tournois))
-
-        equipes = [
-            "Real Madrid",
-            "FC Barcelona",
-            "Borussia Dortmund",
-            "Juventus"
-        ]
-
-        print("\nCHAMPIONNATS RECHERCHES :")
-
-        for t in tournois:
-            nom = str(t.get("name", t.get("title", "")))
-            tid = t.get("id", t.get("tournamentId"))
-
-            if any(x in nom.lower() for x in [
-                "premier league",
-                "ligue 1",
-                "liga",
-                "bundesliga",
-                "serie a"
-            ]):
-                print("ID :", tid, "| NOM :", nom)
-
-        matches = donnees.get("matches", {})
-
-        if isinstance(matches, list):
-            liste = matches
-        elif isinstance(matches, dict):
-            liste = list(matches.values())
-        else:
-            liste = []
-
-        print("\nRECHERCHE DES EQUIPES :")
-
-        for equipe in equipes:
-            print("\nRECHERCHE :", equipe)
-            trouve = False
-
-            for match in liste:
-                nom = str(match.get("title", ""))
-                participants = str(match.get("competitors", ""))
-
-                texte = (nom + " " + participants).lower()
-
-                if equipe.lower() in texte:
-                    trouve = True
-                    print(
-                        "MATCH :", nom,
-                        "| TOURNOI :",
-                        match.get("tournamentId"),
-                        "| MATCH ID :",
-                        match.get("id", match.get("matchId"))
-                    )
-
-            if not trouve:
-                print("AUCUN MATCH TROUVE")
-
-        print("\nMENU RECUPERE")
+        print("\n========== BILAN ==========")
+        print("NOMBRE DE MESSAGES :", compteur["messages"])
 
     except Exception as e:
         print("ERREUR WINAMAX :", repr(e))
@@ -447,3 +408,4 @@ def tester_winamax():
             sio.disconnect()
 
 
+            
