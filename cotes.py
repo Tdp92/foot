@@ -330,8 +330,6 @@ def inserer(page, marque, bloc):
 
 def tester_winamax():
     import socketio
-    import threading
-    import uuid
 
     sio = socketio.Client(
         reconnection=False,
@@ -341,14 +339,28 @@ def tester_winamax():
 
     recherches = [
         "real madrid",
-        "fc barcelone",
         "barcelone",
-        "arsenal",
-        "manchester city",
-        "liverpool",
-        "paris sg",
-        "paris saint-germain",
-        "psg"
+        "barcelona",
+        "atletico madrid",
+        "atlético madrid",
+        "sevilla",
+        "séville",
+        "valencia",
+        "valence",
+        "villarreal",
+        "vila-real",
+        "real betis",
+        "betis",
+        "athletic bilbao",
+        "athletic club",
+        "real sociedad",
+        "girona",
+        "getafe",
+        "celta vigo",
+        "osasuna",
+        "espanyol",
+        "mallorca",
+        "rayo vallecano"
     ]
 
     championnats = [1, 4, 29, 33, 42, 83, 95, 833, 3657]
@@ -393,11 +405,8 @@ def tester_winamax():
         print("WINAMAX CONNECTE")
 
         for tournoi_id in championnats:
-            rid = str(uuid.uuid4())
-
             sio.emit("m", {
-                "route": f"tournament:{tournoi_id}",
-                "requestId": rid
+                "route": f"tournament:{tournoi_id}"
             })
 
             print("RECHERCHE CHAMPIONNAT ID :", tournoi_id)
