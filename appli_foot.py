@@ -256,25 +256,27 @@ def bloc_argent(suivi):
     return (f"<article class=synthese><h3>💶 1 € par pronostic</h3>{lignes}{graphe}"
             f"<p class=tag>{len(finis)-len(joues)} pronostic(s) sans cote, non comptés. Simulation, cotes Winamax, Bet365 ou autre source selon le match.</p></article>")
 
-def bloc_stats(titre, entrees, paliers, note=""):
-    """Réussite réelle des pronostics enregistrés avant les matchs."""
+def bloc_recap(titre, entrees, forte, moyenne):
+    """Réussite et gain à 1 € par niveau de confiance."""
     finis = [v for v in entrees if v.get("ok") is not None]
-    corps = "<p>Pas encore de résultat.</p>"
-    if finis:
-        bons = sum(v["ok"] for v in finis)
-        corps = (f"<div class=score-stats><strong>{bons/len(finis):.0%}</strong><span>{bons} réussis sur {len(finis)}</span></div>")
-        haut = 2
-        for nom, bas in paliers:
-            g = [v for v in finis if bas <= v["conf"] < haut]
-            haut = bas
-            if g:
-                n = sum(v["ok"] for v in g)
-                corps += (f"<div class=rang><b>{nom}</b><em>{n}/{len(g)}</em><u class=jauge><s style='width:{n/len(g):.0%}'></s></u>"
-                          f"<small>{n/len(g):.0%} réussis, {sum(v['conf'] for v in g)/len(g):.0%} annoncés</small></div>")
-        lignes = "".join(f"<p class=duel-ligne>{'✅' if v['ok'] else '❌'} {html.escape(v['match'])}</p>" for v in finis[::-1][:15])
-        corps += f"<details class=repli><summary>Derniers pronostics</summary>{lignes}</details>"
-    return (f"<article class=synthese><h3>{titre}</h3>{corps}"
-            f"<p class=tag>{len(entrees)-len(finis)} en attente</p>{note}</article>")
+    hors_nul = [v for v in finis if v.get("choix") != 1]
+    groupes = (("Confiance forte", [v for v in hors_nul if v["conf"] >= forte]),
+               ("Moyenne", [v for v in hors_nul if moyenne <= v["conf"] < forte]),
+               ("Faible", [v for v in hors_nul if v["conf"] < moyenne]),
+               ("Matchs nuls", [v for v in finis if v.get("choix") == 1]),
+               ("TOTAL", finis))
+    lignes = ""
+    for nom, g in groupes:
+        avec = [v for v in g if v.get("cote")]
+        gain = sum(v["cote"]-1 if v["ok"] else -1 for v in avec)
+        reussite = f"{sum(v['ok'] for v in g)}/{len(g)} · {sum(v['ok'] for v in g)/len(g):.0%}" if g else "–"
+        argent = (f"<b style='color:{'#0f9d62' if gain >= 0 else '#d0392f'}'>{gain:+.2f} €</b><br><small>{len(avec)} € misés</small>"
+                  if avec else "–").replace(".", ",")
+        lignes += f"<tr><td>{nom}</td><td>{reussite}</td><td>{argent}</td></tr>"
+    derniers = "".join(f"<p class=duel-ligne>{'✅' if v['ok'] else '❌'} {html.escape(v['match'])}</p>" for v in finis[::-1][:15])
+    return (f"<article class=synthese><h3>{titre}</h3><table class=recap><tr><th></th><th>Réussite</th><th>À 1 €</th></tr>{lignes}</table>"
+            f"<details class=repli><summary>Derniers pronostics</summary>{derniers}</details>"
+            f"<p class=tag>{len(entrees)-len(finis)} en attente</p></article>")
 
 def danger(m, i):
     """Niveau offensif d'un match, en 'équivalent buts'."""
@@ -414,6 +416,9 @@ def estimer(a, b, c, adj_a=0, adj_b=0):
     xa, xb = x
     pois = lambda l,k: math.exp(-l)*l**k/math.factorial(k)
     g = {(i,j): pois(xa,i)*pois(xb,j) for i in range(10) for j in range(10)}
+    rho = -.08  # les 0-0 et 1-1 sont plus fréquents que ne le dit le calcul simple
+    for case, coef in (((0,0), 1-xa*xb*rho), ((0,1), 1+xa*rho), ((1,0), 1+xb*rho), ((1,1), 1-rho)):
+        g[case] *= coef
     t = sum(g.values())
     proba = lambda f: sum(v for (i,j),v in g.items() if f(i,j))/t
     p = [proba(lambda i,j:i>j), proba(lambda i,j:i==j), proba(lambda i,j:i<j)]
@@ -511,6 +516,8 @@ header{position:relative;overflow:hidden}header::after{content:"⚽";position:ab
 .club{margin:10px 0 0}
 .score-stats{display:flex;align-items:baseline;gap:10px}.score-stats strong{font:700 48px "Barlow Condensed",sans-serif;color:var(--a)}
 .jauge{display:block;height:8px;border-radius:4px;background:#8883;overflow:hidden;text-decoration:none}.jauge s{display:block;height:100%;background:var(--a)}
+.nul{--v:#7c3aed}.recap{width:100%;border-collapse:collapse;font-size:13px}.recap td,.recap th{padding:7px 2px;text-align:right;border-bottom:1px solid #8883}
+.recap td:first-child{text-align:left}.recap tr:last-child td{font-weight:700;border:0}
 </style>"""
 SCRIPT = """<script>
 function voir(i){for(let k=0;k<20;k++){const s=document.getElementById('s'+k),o=document.getElementById('o'+k);
@@ -549,6 +556,13 @@ def fragile(p, c):
     k = 0 if p[0] >= p[2] else 1
     return c["bilan"][k]["n"] >= 3 and c["bilan"][k]["ppm"] < 1.2
 
+def nul_conseille(p):
+    """Équipes proches et probabilité de nul élevée pour du foot."""
+    return p[1] >= .27 and abs(p[0]-p[2]) <= .10
+
+def choisir(p):
+    return 1 if nul_conseille(p) else 0 if p[0] >= p[2] else 2
+
 def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     e = html.escape
     def equipe(nom, prof, rang, fav):
@@ -568,17 +582,23 @@ def carte(d, dom, ext, pa, pb, p, score, buts, c, ha, hb, rangs):
     classe, mot_conf = niveau_confiance(p[k])
     gagnant = "Match indécis" if indecis else f"★ {e(dom if k==0 else ext)} favori"
     h, g = score
-    if not indecis:  # le score affiché doit suivre le favori
+    nul = nul_conseille(p)
+    if nul:
+        k, indecis, classe = 1, False, "nul"
+        mot_conf = "nul : signal fort" if p[1] >= .30 and abs(p[0]-p[2]) <= .06 else "nul conseillé"
+        gagnant = "🤝 Je mise sur le nul"
+        h = g = min(2, int((buts["xa"]+buts["xb"])/2 + .3))
+    if not indecis and not nul:  # le score affiché doit suivre le favori
         if k == 0 and h <= g: h, g = max(g,1)+(g==0), max(g,1)-(g>0)
         if k == 2 and g <= h: g, h = max(h,1)+(h==0), max(h,1)-(h>0)
     score = (h, g)
     fav = ["", ""]
-    if not indecis: fav[k//2] = " favori"
+    if not indecis and not nul: fav[k//2] = " favori"
     barre = "".join(f"<span style='width:{v:.1%};background:var(--{k})'></span>" for v,k in zip(p,("a","n","b")))
-    return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>confiance {mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
+    return (f"<article><div class={classe}><time>{d:%d/%m à %H:%M}</time><div class=verdict><b>{gagnant}</b><span><strong>{p[k]:.0%}</strong>{mot_conf if nul else 'confiance '+mot_conf}</span></div><div class=face>{equipe(dom,pa,c['rang'][0],fav[0])}<strong>{score[0]}-{score[1]}</strong>{equipe(ext,pb,c['rang'][1],fav[1])}</div></div>"
             f"{bloc_duels(dom,ext,c['duels'])}"
             f"<details class=repli><summary>Bilan domicile / extérieur</summary>{bloc_lieux(dom,ext,c['bilan'])}</details>"
-            f"{'<div class=alerte>⚠ Favori faible dans cette configuration (domicile/extérieur) : prudence</div>' if fragile(p,c) and not indecis else ''}"
+            f"{'<div class=alerte>⚠ Favori faible dans cette configuration (domicile/extérieur) : prudence</div>' if fragile(p,c) and not indecis and not nul else ''}"
             f"<div class=barre>{barre}</div><div class=pc><span>1 : {p[0]:.0%}</span><span>Nul : {p[1]:.0%}</span><span>2 : {p[2]:.0%}</span></div>"
             f"<div class=pied>Buts attendus {buts['xa']:.1f} – {buts['xb']:.1f} · +2,5 buts {buts['plus']:.0%} · les deux marquent {buts['deux']:.0%}</div>"
             f"{forme_detail(dom,ha,rangs)}{forme_detail(ext,hb,rangs)}"
@@ -766,6 +786,7 @@ def actualiser():
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
     buteurs = ""
+    nuls_test = [0, 0]
     essais = []
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
         charger_espn(nom)
@@ -800,7 +821,10 @@ def actualiser():
                     essais[-1].append([p.index(max(p)) == (0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2),
                                        *tester_variantes(hist, h["name"], a["name"], buts)])
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
-                    bons += p.index(max(p)) == reel
+                    bons += choisir(p) == reel
+                    if nul_conseille(p):
+                        nuls_test[0] += reel == 1
+                        nuls_test[1] += 1
                     total += 1
                 x = {"buts": buts, "s": ajouter_xg(m["id"], (h.get("id"), a.get("id")), stats(m["id"], cache), cache), "date": quand,
                      "home": h["name"], "away": a["name"]}
@@ -821,10 +845,11 @@ def actualiser():
                     label = f"{nh} – {na} · {nom} · {local:%d/%m}"
                     def coup(liste_, pari, v):
                         liste_.append({"clubs": (nh, na), "match": label, "pari": pari, "score": f"{v:.0%}", "v": v})
-                    k = 0 if p[0] > p[2] else 2
+                    k = choisir(p)
                     if d > maintenant:  # pronostic figé au coup d'envoi
                         suivi[str(m["id"])] = {"match": label, "choix": k, "conf": round(p[k],3), "ok": None}
-                    if p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
+                    if k == 1: coup(risques, "Match nul", p[1])
+                    elif p[k] >= .55 and not fragile(p,c): coup(victoires, f"{nh if k==0 else na} gagne", p[k])
                     choix = max((("Plus de 2,5 buts", b["plus"]), ("Moins de 2,5 buts", 1-b["plus"]),
                                  ("Les deux équipes marquent", b["deux"])), key=lambda x: x[1])
                     if choix[1] >= .60: coup(paris_buts, *choix)
@@ -855,10 +880,10 @@ def actualiser():
     backtest = f"<p class=tag>Test sur les matchs passés : {bons/total:.0%} de bons résultats sur {total} matchs.</p>" if total else ""
     corps += ("<section id=s9><h2 class=ligue>📊 Mes stats</h2>"
               + bloc_argent(suivi)
-              + bloc_stats("⚽ Football", [v for v in suivi.values() if v.get("sport")!="tennis"],
-                           (("Confiance forte",.60),("Moyenne",.45),("Faible",0)), backtest)
-              + bloc_stats("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"],
-                           (("Net favori",.68),("Avantage",.58),("Léger avantage",0)))
+              + bloc_recap("⚽ Football", [v for v in suivi.values() if v.get("sport")!="tennis"], .60, .45)
+              + bloc_recap("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"], .68, .58)
+              + (f"<p class=tag>Test sur matchs passés : {bons/total:.0%} sur {total} matchs"
+                 + (f", nuls conseillés réussis {nuls_test[0]}/{nuls_test[1]}" if nuls_test[1] else "") + ".</p>" if total else "")
               + bloc_banc(essais)
               + "</section>")
     (DIR/"suivi.json").write_text(json.dumps(suivi, ensure_ascii=False), encoding="utf-8")
