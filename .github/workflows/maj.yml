@@ -32,7 +32,7 @@ jobs:
           key: suivi-${{ github.run_id }}
           restore-keys: suivi-
 
-       - name: Tester accès Winamax
+      - name: Tester accès Winamax
         continue-on-error: true
         run: |
           pip install "python-socketio<5" "websocket-client"
