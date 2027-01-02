@@ -328,27 +328,26 @@ def inserer(page, marque, bloc):
     return page if i < 0 else page[:i] + bloc + page[i:]
 
 
+
 def tester_winamax():
     import socketio
+    import uuid
+    import threading
 
     sio = socketio.Client()
-    resultat = {}
-    termine = __import__("threading").Event()
-    request_id = str(__import__("uuid").uuid4())
+    resultats = {}
+    attentes = {}
 
     @sio.on("m")
     def recevoir(data):
-        if data.get("requestId") == request_id:
-            resultat.update(data)
-            termine.set()
+        rid = data.get("requestId")
+        if rid in attentes:
+            resultats[rid] = data
+            attentes[rid].set()
 
     @sio.event
     def connect():
-        print("WINAMAX SOCKET CONNECTE")
-        sio.emit("m", {
-            "route": "tournament:4",
-            "requestId": request_id
-        })
+        print("WINAMAX CONNECTE")
 
     try:
         sio.connect(
@@ -358,42 +357,39 @@ def tester_winamax():
             headers={"Origin": "https://www.winamax.fr"}
         )
 
-        if termine.wait(20):
-            matchs = resultat.get("matches", {})
-            bets = resultat.get("bets", {})
-            outcomes = resultat.get("outcomes", {})
-            odds = resultat.get("odds", {})
+        rid = str(uuid.uuid4())
+        attentes[rid] = threading.Event()
 
-            print("WINAMAX DONNEES RECUES")
-            print("Nombre de matchs :", len(matchs))
-            print("Nombre de paris :", len(bets))
-            print("Nombre de résultats :", len(outcomes))
-            print("Nombre de cotes :", len(odds))
+        sio.emit("m", {
+            "route": "tournament:4",
+            "menu": True,
+            "requestId": rid
+        })
 
-            for match in list(matchs.values())[:5]:
-                print("MATCH :", match.get("title"))
+        if not attentes[rid].wait(20):
+            print("MENU WINAMAX NON RECU")
+            return
 
-            for bet in bets.values():
-                if bet.get("template") == "3way":
-                    print("PARI :", bet.get("betTitle"))
+        menu = resultats[rid]
+        tournois = menu.get("tournaments", {})
 
-                    for oid in bet.get("outcomes", []):
-                        selection = outcomes.get(str(oid), {})
-                        cote = odds.get(str(oid))
+        print("NOMBRE DE TOURNOIS :", len(tournois))
+        print("CHAMPIONNATS RECHERCHES :")
 
-                        if cote is not None:
-                            cote = float(cote)
-                            if cote >= 100:
-                                cote /= 100
+        recherches = [
+            "premier league",
+            "ligue 1",
+            "la liga",
+            "bundesliga",
+            "serie a"
+        ]
 
-                        print(
-                            "SELECTION :", selection.get("label"),
-                            "| COTE :", cote
-                        )
+        for tid, t in tournois.items():
+            nom = t.get("tournamentName", "")
+            if any(x in nom.lower() for x in recherches):
+                print("ID :", tid, "| NOM :", nom)
 
-                    break
-        else:
-            print("PAS DE REPONSE AVEC REQUEST ID")
+        print("MENU RECUPERE")
 
     except Exception as ex:
         print("ERREUR WINAMAX :", repr(ex))
