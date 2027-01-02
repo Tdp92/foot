@@ -1372,3 +1372,52 @@ def inserer(page, marque, bloc):
     page = _inserer_precedent(page, marque, habiller(bloc))
     return bilan_avant_duels(page)
  
+
+
+# ============================================================
+# AJOUT 5 : PETITES CASES, LE PRONOSTIC SEUL EN VERT
+# (à coller tout à la fin de cotes.py)
+# ============================================================
+
+_inserer_avant_5 = inserer
+PRONOSTIC = None
+
+
+def habiller(bloc):
+    """Petites cases 1 / N / 2, celle du pronostic en vert."""
+    valeurs = re.findall(r"(1|Nul|2) <b>([\d.,]+)</b>", bloc)
+    titre = re.search(r">([^<>]*[Cc]otes [^<>:]*?) :", bloc)
+
+    if not valeurs or not titre:
+        return bloc
+
+    source = titre.group(1).replace("Meilleures cotes ", "").replace("Cotes ", "")
+    cases = ""
+
+    for nom, cote in valeurs:
+        style = ("background:#0f8a55;color:#fff" if nom == PRONOSTIC
+                 else "background:#8882;color:var(--texte)")
+        cases += (
+            f"<div style='{style};border-radius:8px;min-width:52px;padding:2px 6px;text-align:center'>"
+            f"<div style='font-size:11px;opacity:.8'>{'N' if nom == 'Nul' else nom}</div>"
+            f"<div style='font-size:15px;font-weight:600'>{cote.replace('.', ',')}</div></div>"
+        )
+
+    return (
+        "<div style='margin:8px 0 2px'>"
+        f"<div style='display:flex;justify-content:center;gap:6px'>{cases}</div>"
+        f"<div style='text-align:center;font-size:10px;color:var(--doux)'>{source}</div></div>"
+    )
+
+
+def inserer(page, marque, bloc):
+    global PRONOSTIC
+    carte = page[page.rfind("<article"):]
+    joueurs = re.findall(r"<div class='eq( favori)?'>", carte)
+
+    if " favori" in joueurs:
+        PRONOSTIC = "1" if joueurs.index(" favori") == 0 else "2"
+    else:
+        PRONOSTIC = "Nul"  # match indécis
+
+    return _inserer_avant_5(page, marque, bloc)
