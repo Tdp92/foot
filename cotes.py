@@ -332,7 +332,6 @@ def tester_winamax():
     import socketio
     import threading
     import uuid
-    import json
 
     sio = socketio.Client(
         reconnection=False,
@@ -342,8 +341,14 @@ def tester_winamax():
 
     recherches = [
         "real madrid",
-        "borussia dortmund",
-        "juventus"
+        "fc barcelone",
+        "barcelone",
+        "arsenal",
+        "manchester city",
+        "liverpool",
+        "paris sg",
+        "paris saint-germain",
+        "psg"
     ]
 
     championnats = [1, 4, 29, 33, 42, 83, 95, 833, 3657]
@@ -352,12 +357,6 @@ def tester_winamax():
     compteur = {"messages": 0}
 
     def analyser(data):
-        if isinstance(data, str):
-            try:
-                data = json.loads(data)
-            except Exception:
-                return
-
         if not isinstance(data, dict):
             return
 
@@ -427,7 +426,7 @@ def tester_winamax():
             }
         )
 
-        sio.sleep(12)
+        sio.sleep(15)
 
         print("\n========== BILAN ==========")
         print("MESSAGES RECUS :", compteur["messages"])
