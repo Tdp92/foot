@@ -328,72 +328,123 @@ def inserer(page, marque, bloc):
     return page if i < 0 else page[:i] + bloc + page[i:]
 
 
-
 def tester_winamax():
     import socketio
-    import uuid
     import threading
+    import uuid
 
-    sio = socketio.Client()
-    resultats = {}
-    attentes = {}
+    sio = socketio.Client(
+        reconnection=False,
+        logger=False,
+        engineio_logger=False
+    )
 
-    @sio.on("m")
-    def recevoir(data):
-        rid = data.get("requestId")
-        if rid in attentes:
-            resultats[rid] = data
-            attentes[rid].set()
+    donnees = {}
+    evenement = threading.Event()
 
-    @sio.event
+    @sio.on("connect")
     def connect():
         print("WINAMAX CONNECTE")
-
-    try:
-        sio.connect(
-            "https://sports-eu-west-3.winamax.fr",
-            transports=["websocket"],
-            socketio_path="/uof-sports-server/socket.io/",
-            headers={"Origin": "https://www.winamax.fr"}
-        )
-
         rid = str(uuid.uuid4())
-        attentes[rid] = threading.Event()
-
         sio.emit("m", {
             "route": "tournament:4",
             "menu": True,
             "requestId": rid
         })
 
-        if not attentes[rid].wait(20):
-            print("MENU WINAMAX NON RECU")
+    @sio.on("message")
+    def message(data):
+        if not isinstance(data, dict):
             return
 
-        menu = resultats[rid]
-        tournois = menu.get("tournaments", {})
+        # On conserve toutes les données reçues
+        donnees.update(data)
+
+        if any(k in data for k in ("tournaments", "matches", "menu")):
+            evenement.set()
+
+    @sio.on("disconnect")
+    def disconnect():
+        print("WINAMAX DECONNECTE")
+
+    try:
+        sio.connect(
+            "https://sports-eu-west-3.winamax.fr",
+            transports=["websocket"],
+            socketio_path="/uof-sports-server/socket.io/",
+            headers={"Origin": "https://www.winamax.fr"},
+            wait_timeout=20
+        )
+
+        evenement.wait(timeout=15)
+
+        tournois = donnees.get("tournaments", [])
 
         print("NOMBRE DE TOURNOIS :", len(tournois))
-        print("CHAMPIONNATS RECHERCHES :")
 
-        recherches = [
-            "premier league",
-            "ligue 1",
-            "la liga",
-            "bundesliga",
-            "serie a"
+        equipes = [
+            "Real Madrid",
+            "FC Barcelona",
+            "Borussia Dortmund",
+            "Juventus"
         ]
 
-        for tid, t in tournois.items():
-            nom = t.get("tournamentName", "")
-            if any(x in nom.lower() for x in recherches):
+        print("\nCHAMPIONNATS RECHERCHES :")
+
+        for t in tournois:
+            nom = str(t.get("name", t.get("title", "")))
+            tid = t.get("id", t.get("tournamentId"))
+
+            if any(x in nom.lower() for x in [
+                "premier league",
+                "ligue 1",
+                "liga",
+                "bundesliga",
+                "serie a"
+            ]):
                 print("ID :", tid, "| NOM :", nom)
 
-        print("MENU RECUPERE")
+        matches = donnees.get("matches", {})
 
-    except Exception as ex:
-        print("ERREUR WINAMAX :", repr(ex))
+        if isinstance(matches, list):
+            liste = matches
+        elif isinstance(matches, dict):
+            liste = list(matches.values())
+        else:
+            liste = []
+
+        print("\nRECHERCHE DES EQUIPES :")
+
+        for equipe in equipes:
+            print("\nRECHERCHE :", equipe)
+            trouve = False
+
+            for match in liste:
+                nom = str(match.get("title", ""))
+                participants = str(match.get("competitors", ""))
+
+                texte = (nom + " " + participants).lower()
+
+                if equipe.lower() in texte:
+                    trouve = True
+                    print(
+                        "MATCH :", nom,
+                        "| TOURNOI :",
+                        match.get("tournamentId"),
+                        "| MATCH ID :",
+                        match.get("id", match.get("matchId"))
+                    )
+
+            if not trouve:
+                print("AUCUN MATCH TROUVE")
+
+        print("\nMENU RECUPERE")
+
+    except Exception as e:
+        print("ERREUR WINAMAX :", repr(e))
 
     finally:
         if sio.connected:
             sio.disconnect()
+
+
