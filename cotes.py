@@ -1314,3 +1314,61 @@ def inserer(page, marque, bloc):
     reperes = [i for i in reperes if i >= 0]
     i = min(reperes) if debut >= 0 and reperes else page.rfind(marque)
     return page if i < 0 else page[:i] + bloc + page[i:]
+
+
+
+# ============================================================
+# AJOUT 2 : COTES LISIBLES + BILAN AVANT LE FACE-A-FACE
+# (à coller tout à la fin de cotes.py, après le premier ajout)
+# ============================================================
+
+_inserer_precedent = inserer
+
+
+def habiller(bloc):
+    """Transforme la ligne de cotes en grandes cases."""
+    valeurs = re.findall(r"(1|Nul|2) <b>([\d.,]+)</b>(?: \(([^)]*)\))?", bloc)
+    titre = re.search(r">([^<>]*[Cc]otes [^<>:]*?) :", bloc)
+
+    if not valeurs or not titre:
+        return bloc
+
+    source = titre.group(1)
+    couleur = "#d0021b" if "Winamax" in source else "#5b4df5"
+
+    cases = "".join(
+        "<div style='flex:1;text-align:center;border-radius:10px;padding:6px 2px;"
+        f"border:2px solid {couleur}'>"
+        f"<div style='font-size:12px;color:var(--doux)'>{nom}</div>"
+        "<div style='font:700 24px \"Barlow Condensed\",sans-serif;color:var(--texte)'>"
+        f"{cote.replace('.', ',')}</div>"
+        + (f"<div style='font-size:10px;color:var(--doux)'>{livre}</div>" if livre else "")
+        + "</div>"
+        for nom, cote, livre in valeurs
+    )
+
+    return (
+        "<div style='margin:10px 0 4px'>"
+        f"<div style='display:inline-block;background:{couleur};color:#fff;border-radius:6px;"
+        f"padding:2px 8px;font-size:12px;font-weight:600;margin-bottom:5px'>{source}</div>"
+        f"<div style='display:flex;gap:6px'>{cases}</div></div>"
+    )
+
+
+def bilan_avant_duels(page):
+    """Dans la dernière carte, remonte le bilan domicile/extérieur."""
+    debut = page.rfind("<article")
+    duels = page.find("<details class=repli><summary>Face", debut)
+    bilan = page.find("<details class=repli><summary>Bilan", debut)
+
+    if debut < 0 or duels < 0 or bilan < duels:
+        return page
+
+    fin = page.find("</details>", bilan) + len("</details>")
+    return page[:duels] + page[bilan:fin] + page[duels:bilan] + page[fin:]
+
+
+def inserer(page, marque, bloc):
+    page = _inserer_precedent(page, marque, habiller(bloc))
+    return bilan_avant_duels(page)
+ 
