@@ -224,10 +224,10 @@ def profil(hist):
             "att":moy(danger), "def":moy(lambda m,i: danger(m,1-i)),
             "poss":moy(lambda m,i: m["s"].get("poss",[50,50])[i]), "forme":pts}
 
-def forces(joues, h, a):
+def forces(joues, h, a, demi=100, mesure=None):
     """Buts attendus selon la force des adversaires, la récence et le lieu."""
-    poids = [.5**((len(joues)-1-k)/100) for k in range(len(joues))]  # les matchs récents pèsent plus
-    obs = [(danger(m,0), danger(m,1)) for m in joues]
+    poids = [.5**((len(joues)-1-k)/demi) for k in range(len(joues))]  # les matchs récents pèsent plus
+    obs = [((mesure or danger)(m,0), (mesure or danger)(m,1)) for m in joues]
     mu = [sum(w*o[i] for w,o in zip(poids,obs))/sum(poids) for i in (0,1)]
     moy = sum(mu)/2
     equipes = {m[c] for m in joues for c in ("home","away")}
@@ -248,6 +248,41 @@ def forces(joues, h, a):
     # correction propre au lieu : h à domicile, a à l'extérieur
     return (mu[0]*att[h]*deff[a]*ratio(h,(0,),True,4)*ratio(a,(1,),False,4),
             mu[1]*att[a]*deff[h]*ratio(a,(1,),True,4)*ratio(h,(0,),False,4))
+
+# banc d'essai : poids de la forme (demi-vie en matchs du championnat, environ 10 par journée)
+VARIANTES = (("Forme xG très récente (3 journées)", 30), ("Forme xG récente (5 journées)", 50),
+             ("Forme xG moyenne (8 journées)", 80), ("Forme xG longue (15 journées)", 150))
+
+def surtout_xg(m, i):
+    return .8*m["s"]["xg"][i] + .2*m["buts"][i] if "xg" in m["s"] else danger(m, i)
+
+def tester_variantes(hist, h, a, buts):
+    """Chaque dosage pronostique le match avec les seules données d'avant."""
+    joues = sorted((m for l in hist.values() for m,i in l if i==0), key=lambda m: m["date"])
+    reel = (buts[0] < buts[1]) - (buts[0] > buts[1])
+    res = []
+    for _, demi in VARIANTES:
+        xa, xb = forces(joues, h, a, demi, surtout_xg)
+        pois = lambda l,k: math.exp(-l)*l**k/math.factorial(k)
+        un = sum(pois(xa,i)*pois(xb,j) for i in range(10) for j in range(i))
+        deux = sum(pois(xa,i)*pois(xb,j) for j in range(10) for i in range(j))
+        nul = sum(pois(xa,i)*pois(xb,i) for i in range(10))
+        choix = max((un,-1), (nul,0), (deux,1))[1]
+        res.append(choix == reel)
+    return res
+
+def bloc_banc(essais):
+    """essais : une liste par championnat, dans l'ordre des matchs."""
+    moities = ([], [])
+    for l in essais:
+        moities[0].extend(l[:len(l)//2]); moities[1].extend(l[len(l)//2:])
+    if not moities[0]: return ""
+    taux = lambda m,k: sum(x[k] for x in m)/max(1,len(m))
+    noms = ["Modèle actuel"] + [n for n,_ in VARIANTES]
+    lignes = "".join(f"<p class=duel-ligne><b>{n}</b><br>1re moitié {taux(moities[0],k):.1%} · 2e moitié {taux(moities[1],k):.1%}</p>"
+                     for k,n in enumerate(noms))
+    return (f"<article class=synthese><h3>🧪 Poids de la forme</h3>{lignes}"
+            f"<p class=tag>{len(moities[0])+len(moities[1])} matchs. Les pronostics affichés utilisent toujours le modèle actuel.</p></article>")
 
 def bilan(matchs):
     n = max(1, len(matchs))
@@ -652,12 +687,14 @@ def actualiser():
     corps, onglets, bons, total, bons_buts = "", "", 0, 0, 0
     victoires, paris_buts, risques = [], [], []
     buteurs = ""
+    essais = []
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
         charger_espn(nom)
         print("Analyse :", nom)
         matchs = liste(api(f"/leagues/{lid}/matches?status=all"), "matches")
         hist, lignes = {}, ""
         equipes = {}
+        essais.append([])
         anciens = anciens_duels(lid, cache)
         for m in sorted(matchs, key=lambda m: m.get("time_utc") or m.get("date") or ""):
             quand = m.get("time_utc") or m.get("date") or ""
@@ -681,6 +718,8 @@ def actualiser():
                 if pret:
                     p, _, b = estimer(pa, pb, c)
                     bons_buts += (b["plus"] >= .5) == (sum(buts) > 2)
+                    essais[-1].append([p.index(max(p)) == (0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2),
+                                       *tester_variantes(hist, h["name"], a["name"], buts)])
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
                     bons += p.index(max(p)) == reel
                     total += 1
@@ -739,6 +778,7 @@ def actualiser():
                            (("Confiance forte",.60),("Moyenne",.45),("Faible",0)), backtest)
               + bloc_stats("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"],
                            (("Net favori",.68),("Avantage",.58),("Léger avantage",0)))
+              + bloc_banc(essais)
               + "</section>")
     (DIR/"suivi.json").write_text(json.dumps(suivi, ensure_ascii=False), encoding="utf-8")
     synthese = page_synthese(victoires, paris_buts, risques, fav_tennis, surprise_tennis)
