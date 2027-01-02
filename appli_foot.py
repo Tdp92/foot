@@ -350,7 +350,29 @@ def tester_variantes(hist, h, a, buts):
         nul = sum(pois(xa,i)*pois(xb,i) for i in range(10))
         choix = max((un,-1), (nul,0), (deux,1))[1]
         res.append(choix == reel)
+    # autres méthodes, pour comparaison
+    res.append(reel == -1)  # toujours l'équipe à domicile
+    rangs = classer(hist)
+    res.append(reel == (-1 if rangs[h] < rangs[a] else 1))  # la mieux classée
+    xa, xb = forces(joues, h, a, 100, lambda m,i: m["buts"][i])  # buts seuls, sans xG
+    res.append(reel == (-1 if xa >= xb else 1))
+    xa, xb = forces(joues, h, a, 80, surtout_xg)
+    res.append(reel == (-1 if xa >= xb else 1))  # xG sans jamais annoncer de nul
     return res
+
+def bloc_diagnostic(diag):
+    """diag : (championnat, pronostic, résultat réel) avec 0 = domicile, 1 = nul, 2 = extérieur."""
+    if not diag: return ""
+    def ligne(nom, g):
+        return f"<p class=duel-ligne><b>{nom}</b> : {sum(p==v for _,p,v in g)/len(g):.0%} réussis ({len(g)} matchs)</p>" if g else ""
+    n = len(diag)
+    rates = [x for x in diag if x[1] != x[2]]
+    corps = "".join(ligne(t, [x for x in diag if x[1]==k]) for k,t in enumerate(("Quand j'annonce le domicile", "Quand j'annonce le nul", "Quand j'annonce l'extérieur")))
+    corps += "".join(ligne(l, [x for x in diag if x[0]==l]) for l in dict.fromkeys(x[0] for x in diag))
+    if rates:
+        corps += f"<p class=duel-ligne><b>Erreurs dues à un nul non vu</b> : {sum(v==1 for _,_,v in rates)/len(rates):.0%} des ratés</p>"
+    return (f"<article class=synthese><h3>🔍 Pourquoi je me trompe</h3>{corps}"
+            f"<p class=tag>Nuls réels : {sum(v==1 for _,_,v in diag)/n:.0%} des matchs.</p></article>")
 
 def bloc_banc(essais):
     """essais : une liste par championnat, dans l'ordre des matchs."""
@@ -359,10 +381,11 @@ def bloc_banc(essais):
         moities[0].extend(l[:len(l)//2]); moities[1].extend(l[len(l)//2:])
     if not moities[0]: return ""
     taux = lambda m,k: sum(x[k] for x in m)/max(1,len(m))
-    noms = ["Modèle actuel"] + [n for n,_ in VARIANTES]
+    noms = (["Modèle actuel"] + [n for n,_ in VARIANTES]
+            + ["Toujours le domicile", "La mieux classée", "Buts seuls (sans xG)", "xG sans aucun nul"])
     lignes = "".join(f"<p class=duel-ligne><b>{n}</b><br>1re moitié {taux(moities[0],k):.1%} · 2e moitié {taux(moities[1],k):.1%}</p>"
                      for k,n in enumerate(noms))
-    return (f"<article class=synthese><h3>🧪 Poids de la forme</h3>{lignes}"
+    return (f"<article class=synthese><h3>🧪 Comparaison des méthodes</h3>{lignes}"
             f"<p class=tag>{len(moities[0])+len(moities[1])} matchs. Les pronostics affichés utilisent toujours le modèle actuel.</p></article>")
 
 def bilan(matchs):
@@ -787,6 +810,7 @@ def actualiser():
     victoires, paris_buts, risques = [], [], []
     buteurs = ""
     nuls_test = [0, 0]
+    diag = []
     essais = []
     for ligue_index, (nom, lid) in enumerate(trouver_ligues_ordonnees(), 1):
         charger_espn(nom)
@@ -822,6 +846,7 @@ def actualiser():
                                        *tester_variantes(hist, h["name"], a["name"], buts)])
                     reel = 0 if buts[0]>buts[1] else 1 if buts[0]==buts[1] else 2
                     bons += choisir(p) == reel
+                    diag.append((nom, choisir(p), reel))
                     if nul_conseille(p):
                         nuls_test[0] += reel == 1
                         nuls_test[1] += 1
@@ -884,6 +909,7 @@ def actualiser():
               + bloc_recap("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"], .68, .58)
               + (f"<p class=tag>Test sur matchs passés : {bons/total:.0%} sur {total} matchs"
                  + (f", nuls conseillés réussis {nuls_test[0]}/{nuls_test[1]}" if nuls_test[1] else "") + ".</p>" if total else "")
+              + bloc_diagnostic(diag)
               + bloc_banc(essais)
               + "</section>")
     (DIR/"suivi.json").write_text(json.dumps(suivi, ensure_ascii=False), encoding="utf-8")
