@@ -31,12 +31,12 @@ jobs:
           path: suivi.json
           key: suivi-${{ github.run_id }}
           restore-keys: suivi-
-          
-      - name: Tester accès Winamax
+
+       - name: Tester accès Winamax
         continue-on-error: true
         run: |
-          pip install "python-socketio<5"
-          python3 -c "import cotes; cotes.tester_winamax()" 
+          pip install "python-socketio<5" "websocket-client"
+          python3 -c "import cotes; cotes.tester_winamax()"
 
       - name: Mise à jour application
         run: python3 appli_foot.py
