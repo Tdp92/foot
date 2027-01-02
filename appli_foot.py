@@ -1,5 +1,8 @@
 """Analyse des 5 grands championnats + synthèse globale football/tennis."""
 import tennis, cotes
+import re
+import io
+import csv
 import os, json, math, time, html, pathlib, webbrowser, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 
@@ -176,6 +179,82 @@ def bloc_duels(dom, ext, duels):
     buts = sum(x[3]+x[4] for x in duels)/len(duels)
     return (f"<details class=repli><summary>Face-à-face : {html.escape(dom)} {v}V {n}N {len(duels)-v-n}D</summary>"
             f"<p class=tag>{len(duels)} derniers duels · {buts:.1f} buts par match</p>{lignes}</details>")
+
+def cotes_passees(div, cache):
+    """Résultats de la saison avec cotes Bet365 (football-data.co.uk)."""
+    if div not in cache:
+        d = datetime.now()
+        an = d.year - (d.month < 7)
+        url = f"https://www.football-data.co.uk/mmz4281/{an%100:02d}{(an+1)%100:02d}/{div}.csv"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "appli-sport/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as rep:
+                cache[div] = list(csv.DictReader(io.StringIO(rep.read().decode("utf-8-sig", "replace"))))
+        except Exception as ex:
+            print("Cotes passées indisponibles :", div, ex)
+            cache[div] = []
+    return cache[div]
+
+def completer_cotes(suivi):
+    """Note une fois pour toutes la cote du choix conseillé."""
+    saisons = {}
+    for v in suivi.values():
+        if v.get("cote"):
+            continue
+        try:
+            if v.get("sport") == "tennis":
+                if v.get("ok") is not None: continue
+                bloc = cotes.tennis(v["tour"], v["a"], v["b"], v["date"])
+                trouve = dict(re.findall(r"(1|2) <b>([\d.,]+)</b>", bloc))
+                cle = "1" if v["choix_a"] else "2"
+            else:
+                equipes, ligue, jour = v["match"].rsplit(" · ", 2)
+                dom, ext = equipes.split(" – ", 1)
+                j, mois = map(int, jour.split("/"))
+                cle = ("1", "Nul", "2")[v["choix"]]
+                if v.get("ok") is None:
+                    an = datetime.now().year
+                    an += 1 if mois < datetime.now().month - 6 else 0
+                    bloc = cotes.foot(ligue, dom, ext, f"{an}-{mois:02d}-{j:02d}")
+                    trouve = dict(re.findall(r"(1|Nul|2) <b>([\d.,]+)</b>", bloc))
+                else:
+                    trouve = {}
+                    for m in cotes_passees(cotes.LIGUES[ligue], saisons):
+                        d = datetime.strptime(m["Date"], "%d/%m/%Y")
+                        if d.month == mois and abs(d.day - j) <= 1 and min(cotes.proche(dom, m["HomeTeam"]), cotes.proche(ext, m["AwayTeam"])) >= .75:
+                            trouve = {"1": m.get("B365H"), "Nul": m.get("B365D"), "2": m.get("B365A")}
+                            break
+            if trouve.get(cle):
+                v["cote"] = float(trouve[cle].replace(",", "."))
+        except Exception as ex:
+            print("Cote non notée :", v.get("match"), repr(ex))
+
+def bloc_argent(suivi):
+    """Ce que donnerait 1 € sur chaque pronostic enregistré."""
+    finis = [v for v in suivi.values() if v.get("ok") is not None]
+    joues = [v for v in finis if v.get("cote")]
+    if not joues:
+        return "<article class=synthese><h3>💶 1 € par pronostic</h3><p>Pas encore de pronostic terminé avec une cote.</p></article>"
+    gain = lambda v: v["cote"] - 1 if v["ok"] else -1
+    euros = lambda x: f"{x:+.2f} €".replace(".", ",")
+    lignes = ""
+    for titre, groupe in (("Total", joues), ("⚽ Football", [v for v in joues if v.get("sport") != "tennis"]),
+                          ("🎾 Tennis", [v for v in joues if v.get("sport") == "tennis"]),
+                          ("Confiance 60 % et plus", [v for v in joues if v["conf"] >= .60])):
+        if groupe:
+            g = sum(map(gain, groupe))
+            lignes += (f"<p class=duel-ligne><b>{titre}</b> : <b style='color:{'#0f9d62' if g >= 0 else '#d0392f'}'>{euros(g)}</b>"
+                       f" pour {len(groupe)} € misés ({g/len(groupe):+.0%})</p>")
+    courbe, cumul = [0], 0
+    for v in joues:
+        cumul += gain(v); courbe.append(cumul)
+    bas, haut = min(courbe), max(courbe)
+    y = lambda x: 5 + 70 * (haut - x) / ((haut - bas) or 1)
+    points = " ".join(f"{300*i/(len(courbe)-1):.1f},{y(x):.1f}" for i, x in enumerate(courbe))
+    graphe = (f"<svg viewBox='0 0 300 80' width=100%><line x1=0 x2=300 y1={y(0):.1f} y2={y(0):.1f} stroke='#8886' stroke-dasharray=4 />"
+              f"<polyline points='{points}' fill=none stroke='#7b6cf6' stroke-width=2 /></svg>")
+    return (f"<article class=synthese><h3>💶 1 € par pronostic</h3>{lignes}{graphe}"
+            f"<p class=tag>{len(finis)-len(joues)} pronostic(s) sans cote, non comptés. Simulation, cotes Winamax, Bet365 ou autre source selon le match.</p></article>")
 
 def bloc_stats(titre, entrees, paliers, note=""):
     """Réussite réelle des pronostics enregistrés avant les matchs."""
@@ -771,9 +850,11 @@ def actualiser():
         l.sort(key=lambda x: x["v"], reverse=True)
     fav_tennis.sort(key=lambda x: int(x["score"].rstrip("%")), reverse=True)
     surprise_tennis.sort(key=lambda x: int(x["score"].split("/")[0]), reverse=True)
+    completer_cotes(suivi)
     onglets += "<button onclick='voir(9)' id=o9>📊 Mes stats</button>"
     backtest = f"<p class=tag>Test sur les matchs passés : {bons/total:.0%} de bons résultats sur {total} matchs.</p>" if total else ""
     corps += ("<section id=s9><h2 class=ligue>📊 Mes stats</h2>"
+              + bloc_argent(suivi)
               + bloc_stats("⚽ Football", [v for v in suivi.values() if v.get("sport")!="tennis"],
                            (("Confiance forte",.60),("Moyenne",.45),("Faible",0)), backtest)
               + bloc_stats("🎾 Tennis", [v for v in suivi.values() if v.get("sport")=="tennis"],
