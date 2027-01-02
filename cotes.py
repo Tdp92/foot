@@ -1184,3 +1184,133 @@ def tester_winamax():
     finally:
         if sio.connected:
             sio.disconnect() 
+
+
+# ============================================================
+# AJOUT : WINAMAX TENNIS + COTES SOUS LE SCORE
+# (à coller tout à la fin de cotes.py)
+# ============================================================
+
+_tennis_secours = tennis  # Flashscore puis Pronosoft
+WINAMAX_TENNIS = None
+WINAMAX_TENNIS_DATE = 0
+
+
+def charger_winamax_tennis():
+    global WINAMAX_TENNIS, WINAMAX_TENNIS_DATE
+
+    if WINAMAX_TENNIS is not None and time.time() - WINAMAX_TENNIS_DATE < WINAMAX_TTL:
+        return WINAMAX_TENNIS
+
+    donnees = {"matches": {}, "bets": {}, "outcomes": {}, "odds": {}}
+    demandes = set()
+
+    try:
+        import socketio
+        sio = socketio.Client(reconnection=False)
+
+        def demander(route):
+            sio.emit("m", {"route": route, "requestId": str(uuid.uuid4())})
+
+        def fusionner(obj):
+            if not isinstance(obj, dict):
+                return
+            if isinstance(obj.get("data"), dict):
+                fusionner(obj["data"])
+            for c in donnees:
+                if isinstance(obj.get(c), dict):
+                    donnees[c].update(obj[c])
+            # demande chaque tournoi de tennis découvert
+            for m in list(donnees["matches"].values()):
+                if isinstance(m, dict) and str(m.get("sportId")) == "5":
+                    t = m.get("tournamentId")
+                    if t and t not in demandes:
+                        demandes.add(t)
+                        demander(f"tournament:{t}")
+
+        sio.on("connect", lambda: demander("sport:5"))
+        sio.on("m", fusionner)
+        sio.on("message", fusionner)
+
+        try:
+            sio.connect("https://sports-eu-west-3.winamax.fr", transports=["websocket"],
+                        socketio_path="/uof-sports-server/socket.io/",
+                        headers={"Origin": "https://www.winamax.fr"})
+            sio.sleep(20)
+        finally:
+            if sio.connected:
+                sio.disconnect()
+
+    except Exception as ex:
+        print("Winamax tennis indisponible :", repr(ex))
+
+    print("Winamax tennis :", len(demandes), "tournois")
+    WINAMAX_TENNIS, WINAMAX_TENNIS_DATE = donnees, time.time()
+    return donnees
+
+
+def meme_joueur(joueur, nom):
+    j = mots(joueur)
+    n = mots(str(nom).replace(".", " "))
+    return any(t in n for t in (j[1:] or j) if len(t) > 1)
+
+
+def tennis_winamax(a, b, quand):
+    d = charger_winamax_tennis()
+
+    for match_id, m in d["matches"].items():
+        if not isinstance(m, dict) or str(m.get("sportId")) != "5":
+            continue
+
+        un, deux = winamax_equipes(m)
+        if "/" in un + deux:  # doubles
+            continue
+
+        direct = meme_joueur(a, un) and meme_joueur(b, deux)
+        inverse = meme_joueur(a, deux) and meme_joueur(b, un)
+        if not (direct or inverse):
+            continue
+
+        jour = winamax_date(m)
+        try:
+            if jour and quand and abs((jour - date.fromisoformat(quand[:10])).days) > 2:
+                continue
+        except ValueError:
+            pass
+
+        principal = str(m.get("mainBetId"))
+        paris = [d["bets"].get(principal)] + [
+            p for p in d["bets"].values()
+            if isinstance(p, dict) and str(p.get("matchId")) == str(match_id)
+            and "vainqueur" in str(p.get("betTitle", "")).lower()
+        ]
+
+        for p in paris:
+            ids = p.get("outcomes", []) if isinstance(p, dict) else []
+            if len(ids) != 2:
+                continue
+            c = [winamax_nombre(d["odds"].get(str(i))) for i in ids]
+            if all(c):
+                return c if direct else c[::-1]
+
+    return None
+
+
+def tennis(tour, a, b, quand):
+    c = tennis_winamax(a, b, quand)
+
+    if c:
+        return ("<p style='margin:8px 0 0;font-size:12px;text-align:center;color:var(--doux)'>"
+                f"Cotes Winamax : 1 <b>{c[0]:.2f}</b> | 2 <b>{c[1]:.2f}</b></p>")
+
+    return _tennis_secours(tour, a, b, quand)
+
+
+def inserer(page, marque, bloc):
+    """Place les cotes juste sous les deux joueurs/équipes et le score."""
+    debut = page.rfind("<article")
+    reperes = [page.find(r, debut) for r in
+               ("<div class=alerte>", "<details class=repli><summary>Face")]
+    reperes = [i for i in reperes if i >= 0]
+    i = min(reperes) if debut >= 0 and reperes else page.rfind(marque)
+    return page if i < 0 else page[:i] + bloc + page[i:]
