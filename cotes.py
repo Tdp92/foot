@@ -340,46 +340,78 @@ def tester_winamax():
         engineio_logger=False
     )
 
-    evenement = threading.Event()
+    recherches = [
+        "real madrid",
+        "borussia dortmund",
+        "juventus"
+    ]
+
+    championnats = [1, 4, 29, 33, 42, 83, 95, 833, 3657]
+
+    resultats = set()
     compteur = {"messages": 0}
 
-    def afficher_message(source, data):
-        compteur["messages"] += 1
-
-        print("\n========== MESSAGE WINAMAX", compteur["messages"], "==========")
-        print("EVENEMENT :", source)
-        print("TYPE :", type(data).__name__)
-
+    def analyser(data):
         if isinstance(data, str):
             try:
                 data = json.loads(data)
             except Exception:
-                pass
+                return
 
-        print("CONTENU :", repr(data)[:12000])
-        evenement.set()
+        if not isinstance(data, dict):
+            return
+
+        matches = data.get("matches", {})
+
+        if not isinstance(matches, dict):
+            return
+
+        for match_id, match in matches.items():
+            if not isinstance(match, dict):
+                continue
+
+            nom = str(match.get("title", "")).lower()
+
+            for equipe in recherches:
+                if equipe in nom:
+                    resultat = (
+                        str(match.get("title")),
+                        str(match_id),
+                        str(match.get("tournamentId"))
+                    )
+
+                    if resultat not in resultats:
+                        resultats.add(resultat)
+
+                        print("\n================================")
+                        print("MATCH TROUVE :", resultat[0])
+                        print("ID MATCH :", resultat[1])
+                        print("ID CHAMPIONNAT :", resultat[2])
+                        print("================================")
 
     @sio.on("connect")
     def connect():
         print("WINAMAX CONNECTE")
 
-        rid = str(uuid.uuid4())
+        for tournoi_id in championnats:
+            rid = str(uuid.uuid4())
 
-        sio.emit("m", {
-            "route": "tournament:4",
-            "menu": True,
-            "requestId": rid
-        })
+            sio.emit("m", {
+                "route": f"tournament:{tournoi_id}",
+                "requestId": rid
+            })
 
-        print("DEMANDE MENU ENVOYEE")
-
-    @sio.on("message")
-    def message(data):
-        afficher_message("message", data)
+            print("RECHERCHE CHAMPIONNAT ID :", tournoi_id)
 
     @sio.on("m")
-    def message_m(data):
-        afficher_message("m", data)
+    def message(data):
+        compteur["messages"] += 1
+        analyser(data)
+
+    @sio.on("message")
+    def message_standard(data):
+        compteur["messages"] += 1
+        analyser(data)
 
     @sio.on("disconnect")
     def disconnect():
@@ -390,15 +422,19 @@ def tester_winamax():
             "https://sports-eu-west-3.winamax.fr",
             transports=["websocket"],
             socketio_path="/uof-sports-server/socket.io/",
-            headers={"Origin": "https://www.winamax.fr"}
+            headers={
+                "Origin": "https://www.winamax.fr"
+            }
         )
 
-        evenement.wait(timeout=15)
-
-        sio.sleep(5)
+        sio.sleep(12)
 
         print("\n========== BILAN ==========")
-        print("NOMBRE DE MESSAGES :", compteur["messages"])
+        print("MESSAGES RECUS :", compteur["messages"])
+        print("MATCHS REPERES :", len(resultats))
+
+        if not resultats:
+            print("AUCUN MATCH TROUVE")
 
     except Exception as e:
         print("ERREUR WINAMAX :", repr(e))
@@ -406,6 +442,3 @@ def tester_winamax():
     finally:
         if sio.connected:
             sio.disconnect()
-
-
-            
