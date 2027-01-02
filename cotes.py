@@ -1421,3 +1421,40 @@ def inserer(page, marque, bloc):
         PRONOSTIC = "Nul"  # match indécis
 
     return _inserer_avant_5(page, marque, bloc)
+
+
+# ============================================================
+# AJOUT 6 : POURCENTAGES JUSTE APRES LES COTES, MENUS ENSUITE
+# (à coller tout à la fin de cotes.py)
+# ============================================================
+
+_inserer_avant_6 = inserer
+
+
+def remonter_pourcentages(page):
+    """Dans la dernière carte, place la barre 1/N/2 et les buts avant les menus."""
+    debut = page.rfind("<article")
+    barre = page.find("<div class=barre>", debut)
+    pied = page.find("<div class=pied>", barre)
+    menus = page.find("<details", debut)
+
+    if debut < 0 or barre < 0 or pied < 0 or menus < 0 or barre < menus:
+        return page
+
+    fin = page.find("</div>", pied) + len("</div>")
+    resume = page[barre:fin]
+    page = page[:barre] + page[fin:]
+
+    # l'éventuelle alerte reste avec le résumé, au-dessus des menus
+    alerte = page.find("<div class=alerte>", debut)
+    if alerte >= 0:
+        fin_alerte = page.find("</div>", alerte) + len("</div>")
+        resume += page[alerte:fin_alerte]
+        page = page[:alerte] + page[fin_alerte:]
+
+    menus = page.find("<details", debut)
+    return page[:menus] + resume + page[menus:]
+
+
+def inserer(page, marque, bloc):
+    return remonter_pourcentages(_inserer_avant_6(page, marque, bloc))
