@@ -326,6 +326,7 @@ def inserer(page, marque, bloc):
     """Place le bloc devant la dernière occurrence de la marque (la carte en cours)."""
     i = page.rfind(marque)
     return page if i < 0 else page[:i] + bloc + page[i:]
+
 def tester_winamax():
     import socketio
 
@@ -358,48 +359,6 @@ def tester_winamax():
         sio.sleep(15)
     except Exception as ex:
         print("ERREUR WINAMAX :", repr(ex))
-    finally:
-        if sio.connected:
-            sio.disconnect()
-                 
-    def connect():
-        print("WINAMAX SOCKET CONNECTE")
-        sio.emit("m", {
-            "route": "tournament:4",
-            "requestId": request_id
-        })
-
-    @sio.on("m")
-    def recevoir(data):
-        if data.get("requestId") == request_id:
-            resultat.update(data)
-            termine.set()
-
-    try:
-        sio.connect(
-            "https://sports-eu-west-3.winamax.fr",
-            transports=["websocket"],
-            socketio_path="/uof-sports-server/socket.io/",
-            headers={"Origin": "https://www.winamax.fr"}
-        )
-
-        if termine.wait(20):
-            matchs = resultat.get("matches", {})
-            print("WINAMAX DONNEES RECUES")
-            print("Clés :", list(resultat.keys()))
-            print("Nombre de matchs :", len(matchs))
-
-            for match in list(matchs.values())[:5]:
-                print("MATCH :", match.get("title"), "| Clés :", list(match.keys()))
-
-            print("Nombre de paris :", len(resultat.get("bets", {})))
-            print("Nombre de cotes :", len(resultat.get("odds", {})))
-        else:
-            print("AUCUNE REPONSE DE WINAMAX")
-
-    except Exception as ex:
-        print("ERREUR WINAMAX :", repr(ex))
-
     finally:
         if sio.connected:
             sio.disconnect()
