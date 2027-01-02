@@ -329,25 +329,27 @@ def inserer(page, marque, bloc):
 
 def tester_winamax():
     import socketio
+    import uuid
+    import threading
 
-    sio = socketio.Client(logger=True, engineio_logger=True)
+    request_id = str(uuid.uuid4())
+    resultat = {}
+    termine = threading.Event()
+    sio = socketio.Client()
+
+    @sio.on("m")
+    def recevoir(data):
+        if data.get("requestId") == request_id:
+            resultat.update(data)
+            termine.set()
 
     @sio.event
     def connect():
         print("WINAMAX SOCKET CONNECTE")
-        sio.emit("m", {"route": "tournament:4"})
-
-    @sio.on("m")
-    def recevoir(data):
-        print("MESSAGE WINAMAX :", str(data)[:3000])
-
-    @sio.event
-    def connect_error(data):
-        print("ERREUR CONNEXION :", data)
-
-    @sio.event
-    def disconnect():
-        print("WINAMAX DECONNECTE")
+        sio.emit("m", {
+            "route": "tournament:4",
+            "requestId": request_id
+        })
 
     try:
         sio.connect(
@@ -356,9 +358,36 @@ def tester_winamax():
             socketio_path="/uof-sports-server/socket.io/",
             headers={"Origin": "https://www.winamax.fr"}
         )
-        sio.sleep(15)
+
+        if termine.wait(20):
+            matchs = resultat.get("matches", {})
+            bets = resultat.get("bets", {})
+            outcomes = resultat.get("outcomes", {})
+            odds = resultat.get("odds", {})
+
+            print("WINAMAX DONNEES RECUES")
+            print("Matchs :", len(matchs))
+            print("Paris :", len(bets))
+            print("Résultats :", len(outcomes))
+            print("Cotes :", len(odds))
+
+            for match in list(matchs.values())[:3]:
+                print("MATCH :", match.get("title"))
+                print("MAIN BET :", match.get("mainBetId"))
+
+            for bet in bets.values():
+                if bet.get("template") == "3way":
+                    print("PARI :", bet)
+                    break
+
+            print("EXEMPLE COTES :", list(odds.items())[:10])
+            print("EXEMPLE RESULTATS :", list(outcomes.items())[:10])
+        else:
+            print("PAS DE REPONSE AVEC REQUEST ID")
+
     except Exception as ex:
         print("ERREUR WINAMAX :", repr(ex))
     finally:
         if sio.connected:
             sio.disconnect()
+
